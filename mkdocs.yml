@@ -9,7 +9,7 @@ docs_dir: docs
 theme:
   name: material
   custom_dir: overrides
-  # Brand: these two files and docs/stylesheets/brand.css. 
+  # Brand: these two files and docs/stylesheets/brand.css. branding/ has the script that draws them.
   logo: assets/logo.svg
   favicon: assets/favicon.svg
   font:
