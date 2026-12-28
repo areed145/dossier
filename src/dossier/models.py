@@ -195,6 +195,7 @@ class Fact(Model):
     id: str
     document_id: str
     version_id: str
+    site: str
     kind: str = Field(description="tag, connection, table_row, note, passage or row")
     text: str
     data: dict[str, Any] = Field(default_factory=dict)
