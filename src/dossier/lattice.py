@@ -1,5 +1,8 @@
 """What Dossier asks Lattice, and what it tells it: what a person said a name means, a connection they
-accepted, and the shape that a map has of a thing."""
+accepted, the shape that a map has of a thing, and the key facts that the setup copies.
+
+What Dossier tells Lattice is kept there under the record source it is from, such as ``dossier.cmms``, so that a site can say
+whose word goes first. ``ref`` is such a record: its source, a colon and its key."""
 
 from __future__ import annotations
 
@@ -72,58 +75,60 @@ class Lattice:
         got = await self._call("GET", f"/api/ns/{ns}/relations", params={"entity": a, "limit": 10_000})
         return [r for r in got["relations"] if {r["from_entity"], r["to_entity"]} == {a, b}]
 
-    async def means(self, ns: str, key: str, eid: str, by: str, why: str) -> int:
+    async def means(self, ns: str, ref: str, eid: str, by: str, why: str) -> int:
         """Keep that a name in a document is this thing, as a record of Dossier's that a person joined to it. Gives the decision's
         id, which takes it back."""
-        source = self.link.source
+        source, key = ref.split(":", 1)
         # Not resolved on its own: for a moment there would be a new thing with this name.
         await self._call(
             "POST", f"/api/ns/{ns}/records", params={"resolve": "false"}, json={"source": source, "records": [{"key": key}]}
         )
         try:
-            body = {"a": f"{source}:{key}", "b": eid, "same": True, "by": by, "why": why}
+            body = {"a": ref, "b": eid, "same": True, "by": by, "why": why}
             return int((await self._call("POST", f"/api/ns/{ns}/decisions", json=body))["id"])
         except (LatticeAway, LatticeRefused):
-            await self._forget(ns, key)  # alone it would become a new thing
+            await self._forget(ns, ref)  # alone it would become a new thing
             raise
 
-    async def means_no_more(self, ns: str, key: str, decision: int) -> None:
+    async def means_no_more(self, ns: str, ref: str, decision: int) -> None:
         """Take it back: the record first, so that it never stands alone."""
-        await self._forget(ns, key)
+        await self._forget(ns, ref)
         try:
             await self._call("DELETE", f"/api/ns/{ns}/decisions/{decision}")
         except LatticeRefused:  # somebody took it back in Lattice already
             return
 
-    async def shapes(self, ns: str, records: list[dict[str, Any]]) -> None:
-        """Send the shapes of things, each in Dossier's own record of a name. No record stands alone: it has the identifier that
+    async def tell(self, ns: str, records: list[dict[str, Any]]) -> None:
+        """Send what is said of things, each in Dossier's own record of a name. No record stands alone: it has the identifier that
         Lattice knows the thing by, or a person joined it."""
         for i in range(0, len(records), 500):
-            body = {"source": self.link.source, "records": records[i : i + 500]}
-            await self._call("POST", f"/api/ns/{ns}/records", json=body)
+            await self._call("POST", f"/api/ns/{ns}/records", json={"records": records[i : i + 500]})
 
-    async def shape_no_more(self, ns: str, key: str, joined: bool) -> None:
-        """Take a shape back. The record stays when a person joined it, for the name still means that thing."""
+    async def tell_no_more(self, ns: str, ref: str, joined: bool) -> None:
+        """Take it back. The record stays when a person joined it, for the name still means that thing."""
         if joined:
-            await self.shapes(ns, [{"key": key}])
+            source, key = ref.split(":", 1)
+            await self.tell(ns, [{"source": source, "key": key}])
         else:
-            await self._forget(ns, key)
+            await self._forget(ns, ref)
 
-    async def _forget(self, ns: str, key: str) -> None:
+    async def _forget(self, ns: str, ref: str) -> None:
+        source, key = ref.split(":", 1)
         try:
-            await self._call("DELETE", f"/api/ns/{ns}/records/{self.link.source}/{quote(key, safe='')}")
+            await self._call("DELETE", f"/api/ns/{ns}/records/{source}/{quote(key, safe='')}")
         except LatticeRefused:  # it had none
             return
 
-    async def relate(self, ns: str, relation: str, start: str, end: str, key: str, about: dict[str, Any]) -> None:
+    async def relate(self, ns: str, relation: str, start: str, end: str, ref: str, about: dict[str, Any]) -> None:
+        source, key = ref.split(":", 1)
         body = {
-            "source": self.link.source,
+            "source": source,
             "relations": [{"type": relation, "from": start, "to": end, "key": key, "attributes": about}],
         }
         await self._call("POST", f"/api/ns/{ns}/relations", json=body)
 
-    async def relate_no_more(self, ns: str, start: str, key: str) -> None:
+    async def relate_no_more(self, ns: str, start: str, ref: str) -> None:
         got = await self._call("GET", f"/api/ns/{ns}/relations", params={"entity": start, "limit": 10_000})
         for r in got["relations"]:
-            if r["source"] == self.link.source and r["key"] == key:
+            if f"{r['source']}:{r['key']}" == ref:
                 await self._call("DELETE", f"/api/ns/{ns}/relations/{r['id']}")

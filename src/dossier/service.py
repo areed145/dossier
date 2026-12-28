@@ -21,6 +21,7 @@ import pdfplumber
 
 from .bus import Bus, Outbox
 from .config import Config
+from .copies import mark
 from .db import Database, dumps
 from .lattice import Lattice, LatticeAway, LatticeRefused
 from .maps import bounds, together
@@ -236,7 +237,8 @@ class DossierService:
                 self.store.change_document(doc.id, problem=item.problem)
             return 0
         reader = build_reader(item.reader)
-        reading = hashlib.sha256(dumps([item.reader, reader.version, setup.names.patterns]).encode()).hexdigest()
+        how = [item.reader, reader.version, setup.names.patterns, *(c.model_dump(mode="json") for c in item.copies)]
+        reading = hashlib.sha256(dumps(how).encode()).hexdigest()
         if self.store.latest(doc.id) == (hashlib.sha256(item.content).hexdigest(), reading):
             return 0
         self._read(self.store.document(doc.id), item, reader, Names(setup.names.patterns), reading)
@@ -249,6 +251,7 @@ class DossierService:
         said: dict[str, Any] = {"document_id": doc.id, "title": doc.title, "type": doc.type}
         try:
             read, state, problem = reader.read(item.content, item.media, names), "current", None
+            mark(read, item.copies, names)
         except CannotRead as e:
             read, state, problem = Read([]), "failed", str(e)
         except Exception as e:  # a reader is a plug-in, and a file can be anything: this one only is not read
@@ -335,16 +338,15 @@ class DossierService:
             told = {"document_id": document_id, "title": docs[document_id].title, "names": [n.text for n in of_it]}
             self._event("names.waiting", document_id, site, told)
         await self._compare(site, setup)
-        await self._shapes(site, setup)
+        await self._tell(site, setup)
 
     def _ref(self, setup: Setup, doc: Document, n: Name) -> tuple[str, str]:
         """What Lattice knows a name by: its identifier, or once a person has said what it is, Dossier's own record of that."""
-        own = f"{self.cfg.lattice.source}:{self._key(doc, n.text)}"
-        return own if n.by else f"{setup.names.scheme}={setup.names.prefix}{n.text}", n.id
+        return self._own(doc, n.text) if n.by else f"{setup.names.scheme}={setup.names.prefix}{n.text}", n.id
 
-    @staticmethod
-    def _key(doc: Document, said: str) -> str:
-        return f"{doc.site}/{doc.source}/{doc.key}#{said}"
+    def _own(self, doc: Document, said: str) -> str:
+        """Dossier's own record in Lattice of something in a document, under the record source that the document is from."""
+        return f"{self.cfg.lattice.source}.{doc.source}:{doc.site}/{doc.source}/{doc.key}#{said}"
 
     async def _compare(self, site: str, setup: Setup) -> None:
         for c in self.store.connections([site]):
@@ -362,38 +364,42 @@ class DossierService:
                         entities=[str(c.start.entity), str(c.end.entity)],
                     )
 
-    async def _shapes(self, site: str, setup: Setup) -> None:
-        """Tell Lattice the shape that a map has of each thing whose name is matched, and take back what no map says now."""
+    async def _tell(self, site: str, setup: Setup) -> None:
+        """Tell Lattice what documents say of each thing whose name is matched, its shape and what the setup copies, and take back
+        what none says now."""
         names = {n.id: n for n in self.store.names([site])}
         docs = {d.id: d for d in self.store.documents([site])}
-        sent, now_, records = self.store.sent_shapes(site), {}, []
-        for name_id, (at, shapes) in self.store.shapes(site).items():
+        sent, now_, records = self.store.told(site), {}, []
+        for name_id, (at, shapes, copies) in self.store.of_things(site).items():
             n = names[name_id]
             if n.state != "matched":
                 continue
-            try:
-                geometry = together(shapes)
-            except ValueError:  # the reader has said so, in the version's problems
+            attributes = dict(copies)
+            with contextlib.suppress(
+                ValueError
+            ):  # shapes that don't go together: the reader has said so, in the version's problems
+                attributes |= {"geometry": together(shapes)} if shapes else {}
+            if not attributes:
                 continue
-            now_[n.id] = hashlib.sha256(dumps([n.entity, n.by, geometry]).encode()).hexdigest()
+            now_[n.id] = hashlib.sha256(dumps([n.entity, n.by, attributes]).encode()).hexdigest()
             if sent.get(n.id) != now_[n.id]:
-                key = self._key(docs[n.document_id], n.text)
-                record: dict[str, Any] = {"key": key, "attributes": {"geometry": geometry}, "observed_at": at}
+                source, key = self._own(docs[n.document_id], n.text).split(":", 1)
+                record: dict[str, Any] = {"source": source, "key": key, "attributes": attributes, "observed_at": at}
                 if not n.by:
                     record["identifiers"] = {setup.names.scheme: f"{setup.names.prefix}{n.text}"}
                 records.append(record)
         try:
-            await self.lattice.shapes(setup.namespace, records)
+            await self.lattice.tell(setup.namespace, records)
             for name_id in sent.keys() - now_.keys():
                 n = self.store.name(name_id)
-                key = self._key(docs[n.document_id], n.text)
-                await self.lattice.shape_no_more(setup.namespace, key, joined=n.state == "matched" and n.by is not None)
+                own = self._own(docs[n.document_id], n.text)
+                await self.lattice.tell_no_more(setup.namespace, own, joined=n.state == "matched" and n.by is not None)
         except LatticeRefused as e:
-            raise LatticeAway(f"Lattice refused the shape of a thing: {e}") from e
+            raise LatticeAway(f"Lattice refused what is said of a thing: {e}") from e
         with self.db.transaction():
             for name_id in sent.keys() | now_.keys():
                 if sent.get(name_id) != now_.get(name_id):
-                    self.store.sent_shape(name_id, now_.get(name_id))
+                    self.store.set_told(name_id, now_.get(name_id))
 
     async def _standing(self, setup: Setup, c: Connection) -> tuple[str, str | None]:
         """Whether Lattice has a connection, or what it would be there."""
@@ -423,18 +429,18 @@ class DossierService:
         piece can look the name up there. It holds for the later versions of the document too."""
         by, n = _person(by), self.store.name(name_id)
         setup, doc = self._setup(n.site), self.store.document(n.document_id)
-        key = self._key(doc, n.text)
+        own = self._own(doc, n.text)
         said: dict[str, Any] = {}
         if entity:
             e = await self.lattice.entity(setup.namespace, entity)
             said = {"entity": e["id"], "entity_name": e["name"], "entity_kind": e["kind"]}
         if (had := self.store.decision(n.id)) is not None:
-            await self.lattice.means_no_more(setup.namespace, key, had)
+            await self.lattice.means_no_more(setup.namespace, own, had)
             self.store.set_name(n.id, "new")  # should the next step fail, nothing says what Lattice no longer has
         if entity:
             reason = why or f"“{n.text}” in {doc.title}"
-            self.store.sent_shape(n.id, None)  # its record is written anew, without one
-            said["decision"] = await self.lattice.means(setup.namespace, key, said["entity"], by, reason)
+            self.store.set_told(n.id, None)  # its record is written anew, with nothing in it
+            said["decision"] = await self.lattice.means(setup.namespace, own, said["entity"], by, reason)
         with self.db.transaction():
             self.store.set_name(n.id, "matched" if entity else "not_a_thing", by=by, **said)
             told = {
@@ -448,7 +454,7 @@ class DossierService:
             self._event("name.decided", n.id, n.site, told, actor=by, entities=[said["entity"]] if entity else [])
         with contextlib.suppress(LatticeAway):
             await self._compare(n.site, setup)
-            await self._shapes(n.site, setup)
+            await self._tell(n.site, setup)
         return self.store.name(n.id)
 
     async def decide_connection(self, connection_id: str, accept: bool, by: str, relation: str | None = None) -> Connection:
@@ -456,7 +462,7 @@ class DossierService:
         by = _person(by)
         c = self._connection(connection_id)
         setup, doc = self._setup(c.site), self.store.document(c.document_id)
-        key = self._key(doc, f"{c.start.text}>{c.end.text}")
+        own = self._own(doc, f"{c.start.text}>{c.end.text}")
         if c.state in ("open_end", "new", "known"):
             raise Conflict("Lattice has it already" if c.state == "known" else "it isn't known yet which two things it joins")
         relation = relation or c.relation
@@ -468,10 +474,10 @@ class DossierService:
             rule = next((r for r in setup.connections if r.relation == relation), None)
             a, b = (end, start) if rule and rule.backward else (start, end)
             await self.lattice.relate(
-                setup.namespace, relation, a, b, key, {"document": doc.title, "document_id": doc.id, "by": by}
+                setup.namespace, relation, a, b, own, {"document": doc.title, "document_id": doc.id, "by": by}
             )
         elif c.state == "accepted":
-            await self.lattice.relate_no_more(setup.namespace, start, key)
+            await self.lattice.relate_no_more(setup.namespace, start, own)
         with self.db.transaction():
             self.store.set_connection(c.id, "accepted" if accept else "refused", relation, by)
             event = "connection.accepted" if accept else "connection.refused"
@@ -493,6 +499,7 @@ class DossierService:
         version_id: str | None = None,
         kind: str | None = None,
         type_: str | None = None,
+        copied: bool = False,
         project: str | None = None,
         site: str | None = None,
         limit: int = 100,
@@ -512,6 +519,8 @@ class DossierService:
             of = "SELECT fn.fact_id FROM dossier_fact_names fn JOIN dossier_names n ON n.id = fn.name_id WHERE n.entity = ?"
             where.append(f"f.id IN ({of})")
             args.append(entity)
+        if copied:
+            where.append("f.copies <> '{}'")
         for col, value in (("f.document_id", document_id), ("f.kind", kind), ("d.type", type_), ("d.site", site)):
             if value:
                 where.append(f"{col} = ?")

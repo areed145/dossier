@@ -59,7 +59,7 @@ async def test_a_person_says_what_a_name_is_and_lattice_keeps_it(svc, lattice):
     assert join(svc, "SWD", "SWD PUMP").state == "open_end"
     done = await svc.decide_name(n.id, "lt-SWD-P", "Sam")
     assert (done.state, done.entity_name, done.by) == ("matched", "northfield/SWD-P", "Sam")
-    assert "dossier:northfield/documents/drawings/NF-PID-003.pdf#SWD PUMP" in lattice.records
+    assert "dossier.documents:northfield/documents/drawings/NF-PID-003.pdf#SWD PUMP" in lattice.records
     assert join(svc, "SWD", "SWD PUMP").state == "known"
     await svc.look()
     assert states(svc)["SWD PUMP"] == "matched"
@@ -83,10 +83,10 @@ async def test_a_line_that_lattice_lacks_waits_and_is_added(svc, lattice):
     c = join(svc, "SCS", "W-104")
     assert (c.state, c.relation) == ("waiting", "lift_gas_from")
     await svc.decide_connection(c.id, True, "Sam")
-    [added] = [r for r in lattice.relations if r["source"] == "dossier"]
+    [added] = [r for r in lattice.relations if r["source"] == "dossier.documents"]
     assert (added["type"], added["from_entity"], added["to_entity"]) == ("lift_gas_from", "lt-W-104", "lt-SCS")
     assert (await svc.decide_connection(c.id, False, "Sam")).state == "refused"
-    assert not [r for r in lattice.relations if r["source"] == "dossier"]
+    assert not [r for r in lattice.relations if r["source"] == "dossier.documents"]
 
 
 async def test_what_can_not_be_accepted(svc):

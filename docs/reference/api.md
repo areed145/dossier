@@ -20,7 +20,7 @@ Every route here needs `Authorization: Bearer <token>` when the node has one. Li
 | `GET /api/versions/{version_id}/file` |  | The version itself, as it came. |
 | `GET /api/versions/{version_id}/pages/{page}` |  | One page of a PDF or a picture file, as a picture. |
 | `POST /api/versions/{version_id}/decide` | `{let_through, by}` | Let a held version through, or refuse it. |
-| `GET /api/facts` |  | What documents say. Each with its place in the document, and the things it names. Query: `q`, `entity`, `document`, `version`, `kind`, `type`, `project`, `site`, `limit`, `offset`. |
+| `GET /api/facts` |  | What documents say. Each with its place in the document, and the things it names. `copied=true` has those that Lattice gets a copy of. Query: `q`, `entity`, `document`, `version`, `kind`, `type`, `copied`, `project`, `site`, `limit`, `offset`. |
 | `GET /api/facts/{fact_id}` |  | One fact. |
 | `GET /api/layers` |  | The map files, each as a layer to draw: `id`, `site`, `name`, `type`, `source`, `version`, `features` (how many), `bounds` (west, south, east, north) and `gone`. Query: `project`. |
 | `GET /api/layers/{layer_id}` |  | One layer, as a GeoJSON FeatureCollection in longitude and latitude (WGS 84). Each feature's `properties` are its file's, with `fact_id`, `cite`, `names` (each `text` and `entity`) and, when it is a thing that Lattice has, `entity`. |
@@ -54,4 +54,4 @@ Without a token: `GET /healthz`, `GET /readyz`, which also says what can't be re
 ```
 
 `box` is left, top, right and bottom, as shares of the page. `spot.picture` is true when the fact was read from a picture,
-and then `cite` ends with that.
+and then `cite` ends with that. `copies` has what of the fact [Lattice gets a copy of](../explanation/copies.md), as `{name: {attribute: value}}`.

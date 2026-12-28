@@ -22,7 +22,7 @@ class CannotRead(Exception):
 @dataclass
 class Said:
     """A name in a fact, as written, and its part in it: ``start`` and ``end`` of a connection, ``thing`` when a map's
-    feature is that thing, else ``about``."""
+    feature is that thing or Lattice gets a copy of what is said of it, else ``about``."""
 
     text: str
     role: str = "about"
@@ -36,6 +36,7 @@ class Found:
     names: list[Said] = field(default_factory=list)
     data: dict[str, Any] = field(default_factory=dict)
     confidence: float = 1.0
+    copies: dict[str, dict[str, Any]] = field(default_factory=dict)  # for Lattice, by the name of the thing
 
 
 @dataclass

@@ -181,7 +181,7 @@ def field(svc, tmp_path, lattice):
     return svc
 
 
-RECORD = "dossier:northfield/maps/maps/wells.geojson#"
+RECORD = "dossier.maps:northfield/maps/maps/wells.geojson#"
 
 
 def shapes(lattice) -> dict:
