@@ -11,6 +11,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - Names in facts matched with things in Lattice, and a page where a person settles what is unsure.
 - Map files, as GeoJSON or zipped shapefiles in any coordinate system. The shape of a matched thing goes to Lattice, and every map is a layer at
   `GET /api/layers` for Conn to draw (areed145/relay#586).
+- Excel and CSV files, one fact for each row, with the sheet and the row it is from (areed145/relay#608).
 - Connections on drawings, compared with Lattice's relations and added there when a person accepts them.
 - The HTTP API, a read-only MCP server, events on Relay as `records.<site>.*`, a command line and a demo.
 - A logo in the family of the other pieces, drawn by `branding/make_logo.py`.

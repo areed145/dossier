@@ -51,4 +51,4 @@ Sent whole to `PUT /api/setups/<site>`.
 | `drawing` | A PDF from a drawing program | `through`: patterns for what sits in a line, such as valves. `instruments`: patterns for instrument tags. `lines`: patterns for line numbers |
 | `text` | Markdown, plain text, and PDF with text in it | None |
 | `map` | GeoJSON, and a zipped shapefile. See [Reading map files](../explanation/maps.md) | `thing`: the property that names the thing a feature is. `names`: the properties that name other things. `label`: what people call a feature. `system`: the coordinate system of a file that doesn't say, such as `EPSG:2277` |
-| `rows` | A database table. Chosen for tables by itself | |
+| `rows` | Excel (`.xlsx`, `.xlsm`) and CSV. See [Reading spreadsheets](../explanation/office.md#excel-and-csv). A database's tables use it by themselves | `key`: the columns that tell one row from another; without it, a row goes by its number. `names`: the columns that name a thing. `sheet`: one sheet of an Excel file, or a list of sheets with the same columns; without it, the first. `delimiter`: what parts a CSV file's columns, when Dossier can't tell |

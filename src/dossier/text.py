@@ -46,6 +46,8 @@ class TextReader:
         pages = 0
         if media == "application/pdf":
             sections, pages, problems = _pdf(content)
+        elif media == "text/csv":
+            raise CannotRead("it is a table: the rows reader takes CSV")
         elif media.startswith("text/"):
             try:
                 sections = _plain(content.decode("utf-8-sig"), markdown=media == "text/markdown")

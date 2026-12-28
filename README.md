@@ -11,8 +11,8 @@ says that its strainer was blocked in September. Dossier reads such sources, cop
 and keeps for each fact the place to look it up: the page and the box on it, the heading and the line, or the row.
 
 - **Sources:** folders of drawings and documents, and tables of SQLite and Postgres databases. Dossier only reads them.
-- **Readers:** drawings (what is joined to what, tables, notes), text (sections of a PDF or Markdown), maps (GeoJSON and
-  shapefiles) and rows.
+- **Readers:** drawings (what is joined to what, tables, notes), text (sections of a PDF or Markdown), maps
+  (GeoJSON and shapefiles) and rows (Excel, CSV and database tables).
 - **Names:** Lattice says which thing a name in a document is. Where it can't be sure, a person does, once.
 - **Versions:** a changed document is a new version, and what it no longer says is no longer found. One that suddenly says
   far less waits for a person.
