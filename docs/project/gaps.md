@@ -3,7 +3,9 @@
 - **Tried on made-up documents only.** The drawings were made for the exercises, by a program whose output is tidy. A real
   one will find lines that don't quite meet and symbols not seen before.
 - **No scans.** A page that is a picture is reported and not read.
-- **No Word or DWG files, and no Excel files from before 2007.** Save them as PDF or `.xlsx`, or add a reader.
+- **No DWG files, and no Word or Excel files from before 2007.** Save them as PDF, `.docx` or `.xlsx`, or add a reader.
+- **Word files show no page,** because a Word file doesn't say where its pages break. Headers, footers, footnotes, comments and
+  pictures in them aren't read.
 - **A sheet is one table.** Two tables side by side on a sheet read as one, and charts and cell comments aren't read.
 - **Maps are GeoJSON and zipped shapefiles only.** No KML, GeoPackage or file geodatabase. A shape is a point, a line or an area:
   no collections of them, and no heights. The web page lists a map's features and draws none.

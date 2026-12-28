@@ -1,4 +1,4 @@
-# Reading Excel and CSV files
+# Reading Excel, CSV and Word files
 
 Dossier reads what such a file has in it, and says under the document's problems what it left out. It works nothing out and
 corrects nothing.
@@ -18,4 +18,16 @@ the row's key.
 - **CSV.** Commas, semicolons, tabs and `|` are told apart by themselves. A file that isn't UTF-8 is read as Windows text, and
   that is told.
 
-A file with a password, or in the format from before 2007 (`.xls`), isn't read, and the document's page says why.
+## Word
+
+The `text` reader makes one fact of each section, which begins at a heading, and one of each row of a table.
+
+- **Headings** are paragraphs in Word's heading styles, in styles based on them, or with an outline level. Bold text alone isn't a
+  heading.
+- **Step numbers** are shown as Word shows them. Word doesn't store them, so Dossier counts the steps as Word does.
+- **Tables** are read by row when each cell of the first row has a different name. Any other table, such as a box around a
+  warning, is part of the section's text. A cell merged with those below it counts for each of its rows.
+- **Changes that nobody has accepted yet** are read as if they had been, and that is told.
+- **Pictures** are counted and not read. A text box is read with the paragraph it is fixed to.
+
+A file with a password, or in the format from before 2007 (`.doc`, `.xls`), isn't read, and the document's page says why.
