@@ -199,6 +199,18 @@ def create_app(cfg: Config, service: DossierService | None = None, *, start: boo
     async def fact(fact_id: str) -> dict[str, Any]:
         return svc.fact(fact_id).model_dump(mode="json")
 
+    @app.get("/api/limits", dependencies=g, summary="The limits that documents give")
+    def limits(
+        project: Project = None,
+        entity: Annotated[str | None, Query(description="Only of this thing, by its Lattice id")] = None,
+        limit: Limit = 100,
+        offset: Offset = 0,
+    ) -> dict[str, Any]:
+        """What a reading of a thing should stay below or above, each with its place. None sets an alarm: Sigint shows them
+        beside its own, and a person decides."""
+        rows = svc.limits(project, entity)
+        return {"items": [x.model_dump(mode="json") for x in rows[offset : offset + limit]], "total": len(rows)}
+
     # -- maps --------------------------------------------------------------------------------------------------------
     @app.get("/api/layers", dependencies=g, summary="The map files, each as a layer to draw")
     def layers(project: Project = None) -> dict[str, Any]:

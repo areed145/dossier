@@ -1,0 +1,1 @@
+ALTER TABLE dossier_facts ADD COLUMN limits TEXT NOT NULL DEFAULT '[]';

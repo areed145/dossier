@@ -6,6 +6,7 @@
 |---|---|
 | `search_documents(q, entity, project, type, document_id, limit)` | What documents say about a thing, with these words, or both. Each fact has `cite` |
 | `list_documents(project, type, q)` | Drawings, procedures and tables |
+| `list_limits(entity, project)` | The limits that documents give for a thing's readings |
 | `list_connections(document_id, project)` | What the drawings join, and whether Lattice has it |
 | `list_projects()` | The projects Dossier reads for |
 

@@ -42,14 +42,28 @@ class NameRules(Model):
         return _patterns(v)
 
 
-class CopyRule(Model):
-    """What Lattice gets a copy of, from the rows of a table: which value is which attribute of which thing."""
+class AboutRule(Model):
+    """Which rows of a document are meant, and which thing they are about."""
 
     thing: str | None = Field(None, description="The column that names the thing a row is about")
     title: re.Pattern[str] | None = Field(
         None, description="In a document about one thing, a regular expression for the line that names it, instead of a column"
     )
-    where: dict[str, str] = Field(default_factory=dict, description="Only rows with these values, such as {ITEM: Motor power}")
+    where: dict[str, re.Pattern[str]] = Field(
+        default_factory=dict,
+        description="Only rows whose whole values fit these regular expressions, such as {ITEM: Motor power}",
+    )
+
+    @model_validator(mode="after")
+    def _about(self) -> Self:
+        if (self.thing is None) == (self.title is None):
+            raise ValueError("say which thing the values are about, with either `thing` or `title`")
+        return self
+
+
+class CopyRule(AboutRule):
+    """What Lattice gets a copy of, from the rows of a table: which value is which attribute of which thing."""
+
     take: dict[str, list[str]] = Field(
         min_length=1, description="Each attribute in Lattice with its column, or several to put together, such as [LARGEST, UNIT]"
     )
@@ -61,13 +75,29 @@ class CopyRule(Model):
         return {k: [c] if isinstance(c, str) else c for k, c in v.items()} if isinstance(v, dict) else v
 
     @model_validator(mode="after")
-    def _about(self) -> Self:
-        if (self.thing is None) == (self.title is None):
-            raise ValueError("say which thing the values are about, with either `thing` or `title`")
+    def _takes(self) -> Self:
         if lost := [k for k, columns in self.take.items() if not columns]:
             raise ValueError(f"{', '.join(lost)} has no column")
         if "geometry" in self.take:
             raise ValueError("a thing's geometry comes from a map, with the reader's `thing`")
+        return self
+
+
+class LimitRule(AboutRule):
+    """Which columns are limits of a reading. ``thing`` may be a column with more words in it, when they name one thing."""
+
+    reading: str | None = Field(None, description="The reading they limit, by its role in Sigint, such as level")
+    reading_in: str | None = Field(None, description="Instead of `reading`, the column that says it")
+    low: list[str] = Field(default_factory=list, description="Columns with a value that the reading shouldn't be below")
+    high: list[str] = Field(default_factory=list, description="Columns with a value that the reading shouldn't be above")
+    unit: str | None = Field(None, description="The column with the unit")
+
+    @model_validator(mode="after")
+    def _says(self) -> Self:
+        if (self.reading is None) == (self.reading_in is None):
+            raise ValueError("say which reading is limited, with either `reading` or `reading_in`")
+        if not self.low + self.high:
+            raise ValueError("name a column with a limit, under `low` or `high`")
         return self
 
 
@@ -78,6 +108,9 @@ class DocumentRule(Model):
     type: str = Field(description="What people call such a document: drawing, procedure, manual")
     reader: dict[str, Any] = Field(description="The reader that turns it into facts, as {type: text}, with its options")
     copies: list[CopyRule] = Field(default_factory=list, description="What Lattice gets a copy of")
+    limits: list[LimitRule] = Field(
+        default_factory=list, description="Which values are limits, for Sigint to compare with its own"
+    )
 
 
 class TableRule(Model):
@@ -91,6 +124,9 @@ class TableRule(Model):
     names: list[str] = Field(default_factory=list, description="The columns whose value names a thing")
     most: int = Field(20_000, ge=1, le=200_000, description="More rows than this and the table isn't read")
     copies: list[CopyRule] = Field(default_factory=list, description="What Lattice gets a copy of")
+    limits: list[LimitRule] = Field(
+        default_factory=list, description="Which values are limits, for Sigint to compare with its own"
+    )
 
 
 class SourceRule(Model):
@@ -239,8 +275,30 @@ class Fact(Model):
     copies: dict[str, dict[str, Any]] = Field(
         default_factory=dict, description="What Lattice gets a copy of: the attributes of each thing named here"
     )
+    limits: list[dict[str, Any]] = Field(
+        default_factory=list, description="The limits in it: thing, reading, way, value, unit, called"
+    )
     names: list[Name] = Field(default_factory=list)
     cite: str = Field("", description="The document, its version and the spot, in words")
+
+
+class Limit(Model):
+    """What a document says a reading should stay below or above. It sets no alarm: Sigint shows it beside its own."""
+
+    id: str = Field(description="Stays the same in the document's later versions")
+    site: str
+    namespace: str
+    entity: str
+    entity_name: str | None
+    reading: str = Field(description="Its role in Sigint, such as level")
+    way: Literal["low", "high"]
+    value: float
+    unit: str | None = None
+    called: str = Field(description="What the document calls it, such as TRIP")
+    fact_id: str
+    document_id: str
+    cite: str
+    at: str = Field(description="When the version that says it was read")
 
 
 class Layer(Model):

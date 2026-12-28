@@ -37,6 +37,7 @@ class Found:
     data: dict[str, Any] = field(default_factory=dict)
     confidence: float = 1.0
     copies: dict[str, dict[str, Any]] = field(default_factory=dict)  # for Lattice, by the name of the thing
+    limits: list[dict[str, Any]] = field(default_factory=list)  # for Sigint to compare with its own
 
 
 @dataclass

@@ -64,4 +64,10 @@ def build_server(svc: DossierService) -> Any:
         rows = svc.store.connections(svc.sites_of(project), (), document_id)[:500]
         return [{"id": c.id, "start": c.start.text, "end": c.end.text, "state": c.state, "relation": c.relation} for c in rows]
 
+    @mcp.tool(annotations=READS)
+    async def list_limits(entity: str | None = None, project: str | None = None) -> list[dict[str, Any]]:
+        """The limits that documents give for a thing's readings, such as a trip setting on a drawing, with its cite. This is what
+        a document says. What is watched, and at which value, is Sigint's."""
+        return [x.model_dump(mode="json") for x in svc.limits(project, entity)[:500]]
+
     return mcp
