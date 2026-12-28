@@ -197,6 +197,18 @@ def create_app(cfg: Config, service: DossierService | None = None, *, start: boo
     async def fact(fact_id: str) -> dict[str, Any]:
         return svc.fact(fact_id).model_dump(mode="json")
 
+    # -- maps --------------------------------------------------------------------------------------------------------
+    @app.get("/api/layers", dependencies=g, summary="The map files, each as a layer to draw")
+    def layers(project: Project = None) -> dict[str, Any]:
+        rows = svc.layers(project)
+        return {"items": [x.model_dump(mode="json") for x in rows], "total": len(rows)}
+
+    @app.get("/api/layers/{layer_id}", dependencies=g, summary="One layer, as GeoJSON")
+    def layer(layer_id: str) -> dict[str, Any]:
+        """A FeatureCollection in longitude and latitude (WGS 84). Each feature's ``properties`` are its file's, with ``fact_id``,
+        ``cite``, ``names`` and, when it is a thing that Lattice has, ``entity``."""
+        return svc.layer(layer_id)
+
     # -- what a person decides ---------------------------------------------------------------------------------------
     @app.get("/api/names", dependencies=g, summary="Names in documents, and which thing each is")
     async def names(

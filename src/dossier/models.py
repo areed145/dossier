@@ -116,17 +116,20 @@ class Plan(Model):
 
 # -- what is kept ---------------------------------------------------------------------------------------------------
 class Spot(Model):
-    """Where in a version a fact is, so that a person can look: a page and a box on it, a heading and a line, or a row."""
+    """Where in a version a fact is, so that a person can look: a page and a box on it, a heading and a line, a row,
+    or a feature of a map."""
 
     page: int | None = None
     box: tuple[float, float, float, float] | None = Field(None, description="Left, top, right, bottom, as shares of the page")
     heading: str | None = None
     line: int | None = None
     row: str | None = None
+    feature: str | None = Field(None, description="A feature of a map file, by its label or its number")
 
     def said(self) -> str:
         parts = [f"page {self.page}" if self.page else "", f"“{self.heading}”" if self.heading else ""]
         parts += [f"line {self.line}" if self.line else "", f"row {self.row}" if self.row else ""]
+        parts += [f"feature {self.feature}" if self.feature else ""]
         return ", ".join(p for p in parts if p)
 
 
@@ -196,13 +199,27 @@ class Fact(Model):
     document_id: str
     version_id: str
     site: str
-    kind: str = Field(description="tag, connection, table_row, note, passage or row")
+    kind: str = Field(description="tag, connection, table_row, note, passage, row or feature")
     text: str
     data: dict[str, Any] = Field(default_factory=dict)
     spot: Spot
     confidence: float = 1.0
     names: list[Name] = Field(default_factory=list)
     cite: str = Field("", description="The document, its version and the spot, in words")
+
+
+class Layer(Model):
+    """The features of one map file, as something to draw."""
+
+    id: str = Field(description="Its document's")
+    site: str
+    name: str
+    type: str = Field(description="What people call such a map: pipelines, leases")
+    source: str
+    version: int
+    features: int
+    bounds: list[float] | None = Field(None, description="West, south, east, north")
+    gone: bool = Field(False, description="The source has the file no longer")
 
 
 class Connection(Model):

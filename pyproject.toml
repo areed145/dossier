@@ -18,6 +18,8 @@ dependencies = [
   "fastapi>=0.110",
   "uvicorn[standard]>=0.29",
   "pdfplumber>=0.11.4,<0.12",
+  "pyproj>=3.7",
+  "pyshp>=3,<4",
 ]
 
 [project.optional-dependencies]
@@ -48,6 +50,7 @@ database = "dossier.sources:Tables"
 text = "dossier.text:TextReader"
 drawing = "dossier.drawing:DrawingReader"
 rows = "dossier.rows:RowsReader"
+map = "dossier.maps:MapReader"
 
 [tool.hatch.metadata]
 allow-direct-references = true
@@ -77,5 +80,5 @@ files = ["src/dossier"]
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["relay", "relay.*", "nats.*", "fastmcp.*", "psycopg.*", "uvicorn.*", "pdfplumber", "pdfplumber.*"]
+module = ["relay", "relay.*", "nats.*", "fastmcp.*", "psycopg.*", "uvicorn.*", "pdfplumber", "pdfplumber.*", "shapefile"]
 ignore_missing_imports = true

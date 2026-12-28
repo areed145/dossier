@@ -298,6 +298,32 @@ class Store:
         sets = ", ".join(f"{k} = ?" for k in cols)
         self.db.execute(f"UPDATE dossier_names SET {sets} WHERE id = ?", (*cols.values(), name_id))
 
+    # -- shapes ------------------------------------------------------------------------------------------------------
+    def shapes(self, site: str) -> dict[str, tuple[str, list[dict[str, Any]]]]:
+        """For each name of a thing on the site's maps, by the name's id: when that map was read, and the shapes it has there."""
+        rows = self.db.query(
+            """SELECT fn.name_id, v.at, f.data FROM dossier_fact_names fn JOIN dossier_facts f ON f.id = fn.fact_id
+               JOIN dossier_versions v ON v.id = f.version_id JOIN dossier_documents d ON d.current = v.id
+               WHERE fn.role = 'thing' AND f.kind = 'feature' AND d.site = ? ORDER BY f.version_id, f.seq""",
+            (site,),
+        )
+        out: dict[str, tuple[str, list[dict[str, Any]]]] = {}
+        for r in rows:
+            out.setdefault(r["name_id"], (r["at"], []))[1].append(loads(r["data"])["geometry"])
+        return out
+
+    def sent_shapes(self, site: str) -> dict[str, str]:
+        """What Lattice was last told of each name's shape."""
+        rows = self.db.query(
+            "SELECT s.* FROM dossier_shapes s JOIN dossier_names n ON n.id = s.name_id WHERE n.site = ?", (site,)
+        )
+        return {r["name_id"]: r["sent"] for r in rows}
+
+    def sent_shape(self, name_id: str, sent: str | None) -> None:
+        self.db.execute("DELETE FROM dossier_shapes WHERE name_id = ?", (name_id,))
+        if sent:
+            self.db.execute("INSERT INTO dossier_shapes (name_id, sent) VALUES (?, ?)", (name_id, sent))
+
     # -- connections -------------------------------------------------------------------------------------------------
     def connect(self, document_id: str, site: str, version_id: str) -> None:
         """A row for each two things that a line of this version joins, unless there is one."""

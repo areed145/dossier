@@ -11,6 +11,7 @@ Each time its bytes change it has a new **version**, and a **reader** turns the 
 | `note` | A text on a drawing that isn't a tag | Page and box |
 | `passage` | A section of a procedure or manual | Page and box, or line; and its heading |
 | `row` | A row of a database table | Its key |
+| `feature` | A point, line or area in a map file | Its label or number |
 
 Only the facts of the **current** version are found by a search. Dossier keeps its own copy of the last ten versions, so a
 citation can still be opened after the file has changed.
