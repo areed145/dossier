@@ -13,7 +13,7 @@ One YAML file per node (`--config` or `$DOSSIER_CONFIG`), then `DOSSIER_*` envir
 | `every` | `5m` | How often every source is looked at |
 | `keep` | 10 | How many versions of each document to keep |
 | `largest` | 50000000 | A file with more bytes isn't read |
-| `lattice` | none | `{url, token, timeout, source}`. Without it every name waits |
+| `lattice` | none | `{url, token, timeout, source}`. Without it every name waits. `source` is `dossier`: what a record source called `cmms` says is `dossier.cmms` in Lattice |
 | `http` | port 8106 | `{host, port, token}` |
 | `relay` | off | `{enabled, kinds}` |
 | `nats` | `nats://127.0.0.1:4222` | `{servers, creds, user, password, token}` |
@@ -40,9 +40,22 @@ Sent whole to `PUT /api/setups/<site>`.
 | `names.classes` | Suggest only things of these entity classes |
 | `names.ask_from` | How close a thing must be before a person is asked (0.75) |
 | `sources` | `{name, type, at, documents or tables}`. `type` is `folder` or `database`; `at` is its name in the node's file |
-| `documents` | For a folder: `{match, type, reader}`. The first rule that fits a file has it |
-| `tables` | For a database: `{table, type, title, key, columns, names, most}` |
+| `documents` | For a folder: `{match, type, reader, copies}`. The first rule that fits a file has it |
+| `tables` | For a database: `{table, type, title, key, columns, names, most, copies}` |
+| `copies` | [What Lattice gets a copy of](../explanation/copies.md), as a list of `{thing or title, where, take, pictures}` |
 | `connections` | `{start, end, relation, backward}`: which relation a line is, from the kinds it joins |
+
+### What is copied to Lattice
+
+| Key of a rule in `copies` | Means |
+|---|---|
+| `thing` | The column that names the thing a row is about |
+| `title` | Instead of `thing`, for a document about one thing: a regular expression for the line that names it |
+| `where` | Only rows with these values, such as `{ITEM: Motor power}` |
+| `take` | Lattice's attribute with its column, such as `{serial_number: serial}`. A list of columns is put together, such as `[LARGEST, UNIT]` |
+| `pictures` | `true` to copy from scans too, where a letter can be wrong |
+
+It works on the rows of tables, and on the features of a map by their properties.
 
 ## Readers
 

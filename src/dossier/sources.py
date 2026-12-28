@@ -11,14 +11,14 @@ import json
 import mimetypes
 import sqlite3
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Protocol
 
 from .config import Config
-from .models import SourceRule, TableRule
+from .models import CopyRule, SourceRule, TableRule
 from .plugins import load
 
 
@@ -37,6 +37,7 @@ class Item:
     media: str
     content: bytes | None
     problem: str | None = None  # why there is no content
+    copies: list[CopyRule] = field(default_factory=list)  # what Lattice gets a copy of
 
 
 class RecordSource(Protocol):
@@ -72,7 +73,7 @@ class Folder:
                     continue
                 had.add(key)
                 media = "text/markdown" if path.suffix.lower() == ".md" else mimetypes.guess_type(path.name)[0]
-                item = Item(key, _title(path.stem), r.type, r.reader, media or "application/octet-stream", None)
+                item = Item(key, _title(path.stem), r.type, r.reader, media or "application/octet-stream", None, copies=r.copies)
                 if (size := path.stat().st_size) > self.largest:
                     item.problem = f"it has {size:,} bytes, and this node reads up to {self.largest:,}"
                 else:
@@ -138,7 +139,7 @@ class Tables:
 
     def _table(self, conn: Any, t: TableRule) -> Item:
         reader = {"type": "rows", "key": t.key, "names": t.names}
-        item = Item(t.table, t.title or _title(t.table), t.type, reader, "application/json", None)
+        item = Item(t.table, t.title or _title(t.table), t.type, reader, "application/json", None, copies=t.copies)
         what = ", ".join(f'"{c}"' for c in t.columns) or "*"
         where = ".".join(f'"{p}"' for p in t.table.split("."))
         cur = conn.cursor()

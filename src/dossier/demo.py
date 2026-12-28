@@ -90,7 +90,7 @@ class FakeLattice:
             self.attributes.pop(ref, None)
         elif what == "records":
             for x in body["records"]:
-                ref = f"{body['source']}:{x['key']}"
+                ref = f"{x.get('source') or body['source']}:{x['key']}"
                 named = [self._named(f"{k}={v}") for k, v in x.get("identifiers", {}).items()]
                 self.records[ref] = named[0] if named else self.records.get(ref)
                 self.attributes[ref] = x.get("attributes", {})

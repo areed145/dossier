@@ -18,6 +18,8 @@ The answer is kept in Lattice, because Lattice is where identity is.
 Agents can't answer. A caller whose name starts with `agent:` or `service:` is refused. That is a rule about honest callers,
 not a lock: whoever has the token can write any name.
 
+A matched name is also what [Lattice gets a copy](copies.md) of a thing's key facts by.
+
 ## Connections
 
 A line on a drawing joins two names. Once both are matched, Dossier looks for a relation between them in Lattice. If there is

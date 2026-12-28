@@ -10,6 +10,7 @@
 - **A sheet is one table.** Two tables side by side on a sheet read as one, and charts and cell comments aren't read.
 - **Maps are GeoJSON and zipped shapefiles only.** No KML, GeoPackage or file geodatabase. A shape is a point, a line or an area:
   no collections of them, and no heights. The web page lists a map's features and draws none.
+- **What is copied to Lattice comes from tables,** and from a map's features. A value in a sentence, such as "rated at 300 hp", isn't copied.
 - **Search is by words,** with every word needed. No ranking, and no search by meaning.
 - **One token for everything.** Whoever has it can read every project and can settle names as anyone. Don't put documents in it
   that some of its users mustn't see.

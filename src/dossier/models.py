@@ -42,12 +42,42 @@ class NameRules(Model):
         return _patterns(v)
 
 
+class CopyRule(Model):
+    """What Lattice gets a copy of, from the rows of a table: which value is which attribute of which thing."""
+
+    thing: str | None = Field(None, description="The column that names the thing a row is about")
+    title: re.Pattern[str] | None = Field(
+        None, description="In a document about one thing, a regular expression for the line that names it, instead of a column"
+    )
+    where: dict[str, str] = Field(default_factory=dict, description="Only rows with these values, such as {ITEM: Motor power}")
+    take: dict[str, list[str]] = Field(
+        min_length=1, description="Each attribute in Lattice with its column, or several to put together, such as [LARGEST, UNIT]"
+    )
+    pictures: bool = Field(False, description="Also from scans, where a letter can be wrong")
+
+    @field_validator("take", mode="before")
+    @classmethod
+    def _one_or_more(cls, v: Any) -> Any:
+        return {k: [c] if isinstance(c, str) else c for k, c in v.items()} if isinstance(v, dict) else v
+
+    @model_validator(mode="after")
+    def _about(self) -> Self:
+        if (self.thing is None) == (self.title is None):
+            raise ValueError("say which thing the values are about, with either `thing` or `title`")
+        if lost := [k for k, columns in self.take.items() if not columns]:
+            raise ValueError(f"{', '.join(lost)} has no column")
+        if "geometry" in self.take:
+            raise ValueError("a thing's geometry comes from a map, with the reader's `thing`")
+        return self
+
+
 class DocumentRule(Model):
     """What to do with some files of a folder."""
 
     match: str = Field(description="Which files, such as drawings/*.pdf")
     type: str = Field(description="What people call such a document: drawing, procedure, manual")
     reader: dict[str, Any] = Field(description="The reader that turns it into facts, as {type: text}, with its options")
+    copies: list[CopyRule] = Field(default_factory=list, description="What Lattice gets a copy of")
 
 
 class TableRule(Model):
@@ -60,6 +90,7 @@ class TableRule(Model):
     columns: list[str] = Field(default_factory=list, description="Only these columns; all of them when left out")
     names: list[str] = Field(default_factory=list, description="The columns whose value names a thing")
     most: int = Field(20_000, ge=1, le=200_000, description="More rows than this and the table isn't read")
+    copies: list[CopyRule] = Field(default_factory=list, description="What Lattice gets a copy of")
 
 
 class SourceRule(Model):
@@ -205,6 +236,9 @@ class Fact(Model):
     data: dict[str, Any] = Field(default_factory=dict)
     spot: Spot
     confidence: float = 1.0
+    copies: dict[str, dict[str, Any]] = Field(
+        default_factory=dict, description="What Lattice gets a copy of: the attributes of each thing named here"
+    )
     names: list[Name] = Field(default_factory=list)
     cite: str = Field("", description="The document, its version and the spot, in words")
 
