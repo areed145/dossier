@@ -1,4 +1,5 @@
-"""The ``text`` reader: a procedure or a manual, as its sections. Markdown, plain text, and a PDF that has its text in it.
+"""The ``text`` reader: a procedure or a manual, as its sections. Markdown, plain text, Word, and a PDF that has its
+text in it.
 
 Each section is one fact, a ``passage``, with its heading and its page, or its line in a text file. A page that is a picture is
 said to be one, and not guessed at.
@@ -16,7 +17,9 @@ from typing import Any
 import pdfplumber
 
 from .models import Spot
+from .office import opened
 from .readers import CannotRead, Found, Names, Read
+from .word import read_word
 
 MARKDOWN = re.compile(r"^#{1,6}\s+(.*?)\s*#*$")
 NUMBERED = re.compile(r"^\d+(?:\.\d+)*\.?\s+[A-Z][^\n]{0,80}$")
@@ -42,6 +45,8 @@ class TextReader:
     version = "1"
 
     def read(self, content: bytes, media: str, names: Names) -> Read:
+        if opened(content):
+            return _word(content, names)
         problems: list[str] = []
         pages = 0
         if media == "application/pdf":
@@ -54,7 +59,7 @@ class TextReader:
             except UnicodeDecodeError as e:
                 raise CannotRead("the file isn't text in UTF-8") from e
         else:
-            raise CannotRead(f"the text reader takes Markdown, plain text and PDF, not {media}")
+            raise CannotRead(f"the text reader takes Markdown, plain text, Word and PDF, not {media}")
         facts = []
         for s in sections:
             body = "\n".join(s.lines).strip()
@@ -63,6 +68,23 @@ class TextReader:
             spot = Spot(page=s.page, line=s.line, heading=s.heading or None, box=s.box)
             facts.append(Found("passage", body, spot, names.said(f"{s.heading}\n{body}"), {"heading": s.heading}))
         return Read(facts, pages, problems)
+
+
+def _word(content: bytes, names: Names) -> Read:
+    parts, problems = read_word(content)
+    facts = []
+    for p in parts:
+        if not p.rows:
+            text = f"{p.heading}\n{p.text}"
+            facts.append(Found("passage", p.text, Spot(heading=p.heading or None), names.said(text), {"heading": p.heading}))
+            continue
+        head = p.rows[0]
+        for n, row in enumerate(p.rows[1:], 1):
+            told = {c: v for c, v in zip(head, row, strict=False) if v}
+            text = "; ".join(f"{c}: {v}" for c, v in told.items())
+            if text:
+                facts.append(Found("table_row", text, Spot(heading=p.heading or None, row=str(n)), names.said(text), told))
+    return Read(facts, problems=problems)
 
 
 def _plain(text: str, markdown: bool) -> list[_Section]:
