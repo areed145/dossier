@@ -78,7 +78,8 @@ def columns_said(told: dict[str, Any], columns: list[str], names: Names, own: st
 class Reader(Protocol):
     """``version`` changes whenever the reader would read the same file differently, so that files are read again."""
 
-    version: str
+    @property
+    def version(self) -> str: ...
 
     def read(self, content: bytes, media: str, names: Names) -> Read: ...
 

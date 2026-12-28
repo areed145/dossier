@@ -9,7 +9,8 @@ header, a connection has only the valves on the shortest way between its two end
 
 It never says what it can't see:
 
-- A page that is a picture, such as a scan, is reported as one. Reading it needs a model, which Dossier doesn't have yet.
+- A page that is a picture, such as a scan, has its tags, tables and notes recognized, and no connections. See
+  [Reading scans and photos](scans.md).
 - A drawing whose letters are drawn as lines has no tags, and says so.
 - Symbols it doesn't know are lines and shapes to it. It names no equipment types.
 

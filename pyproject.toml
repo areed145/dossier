@@ -19,6 +19,7 @@ dependencies = [
   "uvicorn[standard]>=0.29",
   "openpyxl>=3.1",
   "pdfplumber>=0.11.4,<0.12",
+  "pillow>=10",
   "pyproj>=3.7",
   "pyshp>=3,<4",
 ]
@@ -26,6 +27,7 @@ dependencies = [
 [project.optional-dependencies]
 mcp = ["fastmcp>=4"]
 postgres = ["psycopg[binary]>=3.1"]
+scan = ["rapidocr>=3.10,<4", "onnxruntime>=1.20"]
 docs = ["mkdocs-material>=9.5,<10"]
 dev = [
   "pytest>=8",
@@ -38,8 +40,10 @@ dev = [
   "fastmcp>=4",
   "reportlab>=4",
   "python-docx>=1.1",
+  "rapidocr>=3.10,<4",
+  "onnxruntime>=1.20",
 ]
-all = ["ops-dossier[mcp,postgres]"]
+all = ["ops-dossier[mcp,postgres,scan]"]
 
 [project.scripts]
 dossier = "dossier.cli:main"

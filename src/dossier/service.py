@@ -26,6 +26,7 @@ from .lattice import Lattice, LatticeAway, LatticeRefused
 from .maps import bounds, together
 from .models import Connection, Document, Fact, Layer, Name, Plan, Setup, SourceRule, Version
 from .readers import CannotRead, Names, Read, Reader, build_reader
+from .scan import pictures
 from .settings import parse_duration
 from .sources import Item, SourceAway, build_source
 from .store import Store, _like
@@ -571,10 +572,15 @@ class DossierService:
         }
 
     def picture(self, version_id: str, page: int) -> bytes:
-        """One page of a PDF as a PNG, to see a fact where it is."""
+        """One page of a PDF or a picture as a PNG, to see a fact where it is."""
         v = self.store.version(version_id)
-        if v.media != "application/pdf" or not 1 <= page <= v.pages:
+        if not (v.media == "application/pdf" or v.media.startswith("image/")) or not 1 <= page <= v.pages:
             raise LookupError(f"version {v.number} has no page {page} to show")
+        if v.media != "application/pdf":
+            im, out = pictures(self.store.content(v))[page - 1], io.BytesIO()
+            im.thumbnail((2000, 2000))
+            im.save(out, format="PNG")
+            return out.getvalue()
         with pdfplumber.open(io.BytesIO(self.store.content(v))) as pdf:
             out = io.BytesIO()
             pdf.pages[page - 1].to_image(resolution=130).original.save(out, format="PNG")

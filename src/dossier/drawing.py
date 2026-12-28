@@ -8,8 +8,8 @@ The text and the lines of such a drawing are in the file exactly, so nothing is 
   that has no arrow is reported and not guessed at;
 - each row of a **table**, by its headings, and each **note**.
 
-What a tag looks like comes from the site's setup, and which ones are valves or instruments from the reader's options. A scan has
-no text or lines in it: the reader says so, and it takes a model to read.
+What a tag looks like comes from the site's setup, and which ones are valves or instruments from the reader's options. A scanned
+drawing has its tags, tables and notes recognized, and no connections: its lines are only a picture.
 """
 
 from __future__ import annotations
@@ -22,9 +22,9 @@ from typing import Any
 
 import pdfplumber
 
+from . import scan
 from .models import Spot, _patterns
 from .readers import CannotRead, Found, Names, Read, Said
-from .text import SCAN
 
 Box = tuple[float, float, float, float]  # left, top, right, bottom, in points
 Point = tuple[float, float]
@@ -35,6 +35,7 @@ ARROW = 12.0  # an arrow's head is smaller than this
 SMALLEST = 8.0  # and a symbol larger than this
 NEAR = 24.0  # a tag beside its symbol is no farther off than this
 NOTE = 12  # a note has at least this many characters
+UNJOINED = "page {} is a picture, so its lines weren't followed: it has no connections here"
 
 
 def _union(boxes: list[Box]) -> Box:
@@ -108,7 +109,9 @@ class _Line:
 
 
 class DrawingReader:
-    version = "1"
+    @property
+    def version(self) -> str:
+        return "2, with scans" if scan.can_read() else "2"  # so that scans are read once the extra is there
 
     def __init__(
         self, through: list[str] | None = None, instruments: list[str] | None = None, lines: list[str] | None = None
@@ -119,7 +122,9 @@ class DrawingReader:
 
     def read(self, content: bytes, media: str, names: Names) -> Read:
         if media != "application/pdf":
-            raise CannotRead(f"the drawing reader takes PDF, not {media}")
+            if not media.startswith("image/"):
+                raise CannotRead(f"the drawing reader takes PDF and pictures, not {media}")
+            return self._pictures(content, names)
         try:
             pdf = pdfplumber.open(io.BytesIO(content))
         except Exception as e:  # pdfminer raises many kinds for a file that is broken
@@ -129,10 +134,60 @@ class DrawingReader:
             for page in pdf.pages:
                 out.pages += 1
                 if not page.chars:
-                    out.problems.append(SCAN.format(page.page_number) if page.images else f"page {page.page_number} has no text")
+                    if not page.images:
+                        out.problems.append(f"page {page.page_number} has no text")
+                    elif not scan.can_read():
+                        out.problems.append(scan.MISSING.format(page.page_number))
+                    else:
+                        picture, coarse = scan.of_page(page)
+                        self._scanned(picture, page.page_number, (float(page.width), float(page.height)), names, out)
+                        out.problems += [coarse] if coarse else []
                     continue
                 self._page(page, names, out)
         return out
+
+    def _pictures(self, content: bytes, names: Names) -> Read:
+        pages = scan.pictures(content)
+        if not scan.can_read():
+            raise CannotRead(scan.MISSING.format(1))
+        out = Read([], len(pages))
+        for n, im in enumerate(pages, 1):
+            self._scanned(im, n, (im.width * 72 / scan.DPI, im.height * 72 / scan.DPI), names, out)
+        return out
+
+    def _scanned(self, im: Any, number: int, size: tuple[float, float], names: Names, out: Read) -> None:
+        """What was recognized on a picture of a sheet: its tags, tables and notes."""
+
+        def known(text: str) -> bool:
+            return names.whole(text) or any(p and p.fullmatch(text) for p in (self.through, self.instruments))
+
+        lines = scan.parts(scan.rows(im), known)
+        out.problems += [*scan.told(lines, number), *([UNJOINED.format(number)] if lines else [])]
+        rest = [p for x in lines if isinstance(x, list) for p in x]
+        tags = [([p], p.text) for p in rest if known(p.text)]
+        for a in rest:  # a bubble with its tag on two lines
+            for b in rest:
+                under = 0 < b.down - a.down < 2 * a.tall and abs(_middle(a.box)[0] - _middle(b.box)[0]) < a.box[2] - a.box[0]
+                if under and known(tag := f"{a.text}-{b.text}"):
+                    tags.append(([a, b], tag))
+        for pieces, tag in tags:
+            spot = Spot(page=number, box=scan.around(pieces), picture=True)
+            part = self._part(self._symbol(tag, spot.box or (0, 0, 0, 0), (0, 0, 0, 0)))
+            out.facts.append(Found("tag", tag, spot, [Said(tag)], part, min(p.sure for p in pieces)))
+        for x in lines:
+            if isinstance(x, scan.Table):
+                out.facts += scan.table_facts(x, number, None, names)
+        used = {id(p) for pieces, _ in tags for p in pieces}
+        w, h = size
+        phrases = [
+            _Phrase([{"text": p.text, "x0": p.box[0] * w, "top": p.box[1] * h, "x1": p.box[2] * w, "bottom": p.box[3] * h}])
+            for p in rest
+            if id(p) not in used
+        ]
+        sure = {p.text: p.sure for p in rest}
+        for text, box in _notes(phrases):
+            at = Spot(page=number, box=(box[0] / w, box[1] / h, box[2] / w, box[3] / h), picture=True)
+            out.facts.append(Found("note", text, at, names.said(text), confidence=sure.get(text, min(sure.values()))))
 
     def _page(self, page: Any, names: Names, out: Read) -> None:
         def spot(b: Box) -> Spot:

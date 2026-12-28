@@ -156,7 +156,7 @@ def create_app(cfg: Config, service: DossierService | None = None, *, start: boo
         headers = {"Content-Disposition": "attachment", "X-Content-Type-Options": "nosniff"}
         return Response(svc.store.content(v), media_type=v.media, headers=headers)
 
-    @app.get("/api/versions/{version_id}/pages/{page}", dependencies=g, summary="One page of a PDF, as a picture")
+    @app.get("/api/versions/{version_id}/pages/{page}", dependencies=g, summary="One page, as a picture")
     def picture(version_id: str, page: int) -> Response:
         return Response(svc.picture(version_id, page), media_type="image/png", headers={"Cache-Control": "private, max-age=3600"})
 

@@ -18,7 +18,7 @@ Every route here needs `Authorization: Bearer <token>` when the node has one. Li
 | `GET /api/documents/{document_id}` |  | One document with its versions. |
 | `GET /api/documents/{document_id}/changes` |  | What the newest version says that the last didn't. |
 | `GET /api/versions/{version_id}/file` |  | The version itself, as it came. |
-| `GET /api/versions/{version_id}/pages/{page}` |  | One page of a PDF, as a picture. |
+| `GET /api/versions/{version_id}/pages/{page}` |  | One page of a PDF or a picture file, as a picture. |
 | `POST /api/versions/{version_id}/decide` | `{let_through, by}` | Let a held version through, or refuse it. |
 | `GET /api/facts` |  | What documents say. Each with its place in the document, and the things it names. Query: `q`, `entity`, `document`, `version`, `kind`, `type`, `project`, `site`, `limit`, `offset`. |
 | `GET /api/facts/{fact_id}` |  | One fact. |
@@ -53,4 +53,5 @@ Without a token: `GET /healthz`, `GET /readyz`, which also says what can't be re
  "cite": "NF-PID-003, version 1, page 1"}
 ```
 
-`box` is left, top, right and bottom, as shares of the page.
+`box` is left, top, right and bottom, as shares of the page. `spot.picture` is true when the fact was read from a picture,
+and then `cite` ends with that.
