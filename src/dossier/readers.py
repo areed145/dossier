@@ -1,0 +1,81 @@
+"""Readers: what turns a version of a document into facts. A reader is a plug-in in the ``dossier.readers`` group.
+
+A reader copies down what is there, with where it is, and nothing else. It is never told which things exist, so it can't find one
+that isn't in the document, and it says in ``problems`` what it could not read.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+from .models import Spot
+from .plugins import load
+
+
+class CannotRead(Exception):
+    """The reader can't make anything of this file. It says why, for a person."""
+
+
+@dataclass
+class Said:
+    """A name in a fact, as written, and its part in it: ``start`` and ``end`` of a connection, else ``about``."""
+
+    text: str
+    role: str = "about"
+
+
+@dataclass
+class Found:
+    kind: str
+    text: str
+    spot: Spot
+    names: list[Said] = field(default_factory=list)
+    data: dict[str, Any] = field(default_factory=dict)
+    confidence: float = 1.0
+
+
+@dataclass
+class Read:
+    facts: list[Found]
+    pages: int = 0
+    problems: list[str] = field(default_factory=list)
+
+
+class Names:
+    """The names to look for in a text, from the site's patterns."""
+
+    def __init__(self, patterns: list[str]) -> None:
+        self.any = re.compile("|".join(f"(?:{p})" for p in patterns))
+
+    def spans(self, text: str) -> Iterator[tuple[int, int, str]]:
+        """Each name that stands on its own: ``W-101`` isn't in ``SW-101`` or ``W-1012``."""
+        for m in self.any.finditer(text):
+            before, after = text[m.start() - 1 : m.start()], text[m.end() : m.end() + 1]
+            if not (before.isalnum() or after.isalnum() or before == "-"):
+                yield m.start(), m.end(), m[0]
+
+    def said(self, text: str) -> list[Said]:
+        return [Said(t) for t in dict.fromkeys(name for _, _, name in self.spans(text))]
+
+    def whole(self, text: str) -> bool:
+        return self.any.fullmatch(text) is not None
+
+
+class Reader(Protocol):
+    """``version`` changes whenever the reader would read the same file differently, so that files are read again."""
+
+    version: str
+
+    def read(self, content: bytes, media: str, names: Names) -> Read: ...
+
+
+def build_reader(spec: dict[str, Any]) -> Reader:
+    options = dict(spec)
+    kind = options.pop("type", None)
+    if not kind:
+        raise ValueError("a reader needs a type")
+    reader: Reader = load("dossier.readers", str(kind))(**options)
+    return reader

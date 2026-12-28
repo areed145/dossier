@@ -1,0 +1,219 @@
+"""What Dossier keeps, and what a site's setup says. Every word here is in the Ops OS glossary."""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Literal, Self
+
+from pydantic import Field, field_validator, model_validator
+
+from .settings import Model
+
+NameState = Literal["new", "matched", "waiting", "unknown", "not_a_thing"]
+ConnectionState = Literal["new", "known", "waiting", "accepted", "refused", "open_end"]
+
+
+def _patterns(v: list[str]) -> list[str]:
+    for p in v:
+        try:
+            compiled = re.compile(p)
+        except re.error as e:
+            raise ValueError(f"pattern {p!r} isn't a regular expression: {e}") from e
+        if compiled.match(""):
+            raise ValueError(f"pattern {p!r} fits nothing at all, so it would fit everywhere")
+    return v
+
+
+# -- a site's setup -------------------------------------------------------------------------------------------------
+class NameRules(Model):
+    """How the things of a site are written down, and how Lattice is asked for them."""
+
+    patterns: list[str] = Field(description="Regular expressions for the names to look for, such as W-\\d{3}")
+    scheme: str = Field(description="The identifier scheme in Lattice that has those names", examples=["element"])
+    prefix: str = Field("", description="What the identifiers start with that nobody writes down, such as northfield/")
+    classes: list[str] = Field(default_factory=list, description="Only suggest things of these entity classes")
+    ask_from: float = Field(0.75, ge=0.5, le=1, description="How close a thing must be before a person is asked about it")
+
+    @field_validator("patterns")
+    @classmethod
+    def _regex(cls, v: list[str]) -> list[str]:
+        if not v:
+            raise ValueError("at least one pattern")
+        return _patterns(v)
+
+
+class DocumentRule(Model):
+    """What to do with some files of a folder."""
+
+    match: str = Field(description="Which files, such as drawings/*.pdf")
+    type: str = Field(description="What people call such a document: drawing, procedure, manual")
+    reader: dict[str, Any] = Field(description="The reader that turns it into facts, as {type: text}, with its options")
+
+
+class TableRule(Model):
+    """One table, or view, of a database."""
+
+    table: str = Field(pattern=r"^\w+(\.\w+)?$")
+    type: str = Field(description="What people call a row of it: work order, inspection")
+    title: str | None = None
+    key: list[str] = Field(min_length=1, description="The columns that tell one row from another")
+    columns: list[str] = Field(default_factory=list, description="Only these columns; all of them when left out")
+    names: list[str] = Field(default_factory=list, description="The columns whose value names a thing")
+    most: int = Field(20_000, ge=1, le=200_000, description="More rows than this and the table isn't read")
+
+
+class SourceRule(Model):
+    """One record source: where a site's documents or tables come from. Its place is a name in the node's own file."""
+
+    name: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]*$")
+    type: str = Field(description="A plug-in of dossier.sources: folder or database")
+    at: str = Field(description="The folder or database, by its name in this node's config file")
+    documents: list[DocumentRule] = Field(default_factory=list)
+    tables: list[TableRule] = Field(default_factory=list)
+
+
+class ConnectionRule(Model):
+    """Which relation in Lattice a line on a drawing is, from what it joins."""
+
+    start: str = Field(description="The entity kind where the line starts")
+    end: str = Field(description="The entity kind where its arrow points")
+    relation: str = Field(description="The relation type in the ontology")
+    backward: bool = Field(False, description="The relation points against the arrow: a well has its gas from a station")
+
+
+class Setup(Model):
+    """What one site has Dossier read. Sent whole over the API, and replaced whole."""
+
+    namespace: str = Field(min_length=1, description="The namespace in Lattice with the site's things")
+    exercise: bool = Field(False, description="The project isn't real")
+    names: NameRules
+    sources: list[SourceRule] = Field(default_factory=list)
+    connections: list[ConnectionRule] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _once(self) -> Self:
+        names = [s.name for s in self.sources]
+        if len(set(names)) != len(names):
+            raise ValueError("two sources have the same name")
+        return self
+
+    def stored(self) -> dict[str, Any]:
+        """As it was sent, without the defaults a later release may change."""
+        return self.model_dump(mode="json", exclude_unset=True)
+
+    def holds(self) -> dict[str, list[str]]:
+        return {"sources": [f"{s.name} ({s.type})" for s in self.sources], "connections": [c.relation for c in self.connections]}
+
+
+class Plan(Model):
+    """What sending a setup did, or would do."""
+
+    site: str
+    changed: bool
+    names: dict[str, list[str]]
+    warnings: list[str] = Field(default_factory=list)
+
+
+# -- what is kept ---------------------------------------------------------------------------------------------------
+class Spot(Model):
+    """Where in a version a fact is, so that a person can look: a page and a box on it, a heading and a line, or a row."""
+
+    page: int | None = None
+    box: tuple[float, float, float, float] | None = Field(None, description="Left, top, right, bottom, as shares of the page")
+    heading: str | None = None
+    line: int | None = None
+    row: str | None = None
+
+    def said(self) -> str:
+        parts = [f"page {self.page}" if self.page else "", f"“{self.heading}”" if self.heading else ""]
+        parts += [f"line {self.line}" if self.line else "", f"row {self.row}" if self.row else ""]
+        return ", ".join(p for p in parts if p)
+
+
+class Document(Model):
+    """One file or one table that a site's record source has."""
+
+    id: str
+    site: str
+    source: str
+    key: str
+    title: str
+    type: str
+    current: str | None = Field(None, description="The version whose facts count now")
+    gone: bool = Field(False, description="The source has it no longer; what it said is kept")
+    problem: str | None = Field(None, description="Why the newest version isn't the current one, or couldn't be read")
+    first_seen: str
+    updated: str
+
+
+class Version(Model):
+    """A document as it was at one time."""
+
+    id: str
+    document_id: str
+    number: int
+    sha256: str
+    media: str
+    state: Literal["current", "former", "held", "refused", "failed"]
+    pages: int = 0
+    facts: int = 0
+    problems: list[str] = Field(default_factory=list)
+    at: str
+    by: str | None = None
+
+
+class Candidate(Model):
+    """A thing that a name could mean, as Lattice says."""
+
+    id: str
+    kind: str | None = None
+    name: str | None = None
+    description: str | None = None
+    score: float
+    why: str
+
+
+class Name(Model):
+    """Words in one document that name a thing, and which thing that is."""
+
+    id: str
+    document_id: str
+    site: str
+    text: str
+    state: NameState
+    entity: str | None = None
+    entity_name: str | None = None
+    entity_kind: str | None = None
+    could_be: list[Candidate] = Field(default_factory=list)
+    by: str | None = Field(None, description="The person who said so; none when Lattice was sure")
+    at: str
+
+
+class Fact(Model):
+    """One thing a document says, with where it says it."""
+
+    id: str
+    document_id: str
+    version_id: str
+    kind: str = Field(description="tag, connection, table_row, note, passage or row")
+    text: str
+    data: dict[str, Any] = Field(default_factory=dict)
+    spot: Spot
+    confidence: float = 1.0
+    names: list[Name] = Field(default_factory=list)
+    cite: str = Field("", description="The document, its version and the spot, in words")
+
+
+class Connection(Model):
+    """A line on a drawing between two things, and whether Lattice has it."""
+
+    id: str
+    document_id: str
+    site: str
+    start: Name
+    end: Name
+    state: ConnectionState
+    relation: str | None = Field(None, description="The relation type it is, or would be, in Lattice")
+    fact_id: str | None = None
+    by: str | None = None
+    at: str

@@ -1,0 +1,13 @@
+# Changelog
+
+The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/).
+
+## Unreleased
+
+### Added
+
+- Folders of drawings and documents, and tables of SQLite and Postgres databases, read into facts that say where they are from.
+- Names in facts matched with things in Lattice, and a page where a person settles what is unsure.
+- Connections on drawings, compared with Lattice's relations and added there when a person accepts them.
+- The HTTP API, a read-only MCP server, events on Relay as `records.<site>.*`, a command line and a demo.

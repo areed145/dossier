@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Seer</title>
+<link rel="icon" href="/static/favicon.svg">
+<meta name="theme-color" content="#111217">
+<script>
+  (function () {
+    var t = localStorage.getItem("theme");
+    if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+  })();
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+  /* The shared areed145 tokens (Coconut Barometer, Homelab), as in Relay's console. Accent: Seer's lamp. */
+  :root {
+    --bg: #f6f5f3; --surface: #ffffff; --surface-2: #efede9; --fg: #1c1917; --muted: #6f6a65; --line: #e4e1dc;
+    --accent: #0e7490; --accent-fg: #ffffff; --accent-soft: color-mix(in srgb, #0e7490 12%, #ffffff);
+    --ok: #15803d; --no: #c62828; --warn: #b45309; --shadow: 0 1px 4px rgba(0,0,0,.12);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #111217; --surface: #181b1f; --surface-2: #22252b; --fg: #f3f1ee; --muted: #9fa1ab; --line: #2c2f35;
+      --accent: #36e8ff; --accent-fg: #0b0c0f; --accent-soft: color-mix(in srgb, #36e8ff 16%, #181b1f);
+      --ok: #4ade80; --no: #f87171; --warn: #fbbf24; --shadow: 0 1px 4px rgba(0,0,0,.5);
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #111217; --surface: #181b1f; --surface-2: #22252b; --fg: #f3f1ee; --muted: #9fa1ab; --line: #2c2f35;
+    --accent: #36e8ff; --accent-fg: #0b0c0f; --accent-soft: color-mix(in srgb, #36e8ff 16%, #181b1f);
+    --ok: #4ade80; --no: #f87171; --warn: #fbbf24; --shadow: 0 1px 4px rgba(0,0,0,.5);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 "DM Sans", system-ui, sans-serif; }
+  .mono, code, td.mono { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 13px; }
+  header { display: flex; align-items: center; gap: 12px; padding: 12px 24px; border-bottom: 1px solid var(--line); }
+  header .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 17px; letter-spacing: -.01em; }
+  header .brand img { width: 32px; height: 32px; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--line);
+          color: var(--muted); text-decoration: none; font-size: 13px; background: var(--surface); cursor: pointer; }
+  .pill img { width: 20px; height: 20px; border-radius: 50%; }
+  .pill:hover { border-color: var(--accent); color: var(--fg); }
+  nav { display: flex; gap: 4px; margin-left: 12px; flex-wrap: wrap; }
+  nav button { border: 0; background: none; color: var(--muted); font: 500 13px "DM Sans", sans-serif; padding: 6px 12px;
+               border-radius: 999px; cursor: pointer; }
+  nav button[aria-current="page"] { color: var(--accent); background: var(--accent-soft); }
+  nav button kbd { font: 11px "JetBrains Mono", monospace; opacity: .6; margin-left: 4px; }
+  .spacer { flex: 1; }
+  .status { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .dot.ok { background: var(--ok); } .dot.no { background: var(--no); }
+  main { padding: 24px; max-width: 1400px; margin: 0 auto; }
+  .intro { color: var(--muted); margin: 0 0 16px; }
+  .table-wrap { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; overflow: auto; box-shadow: var(--shadow); }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th { background: var(--surface-2); text-align: left; font-size: 12px; font-weight: 600; text-transform: uppercase;
+       letter-spacing: .05em; color: var(--muted); padding: 8px 12px; position: sticky; top: 0; }
+  td { padding: 6px 12px; border-top: 1px solid var(--line); vertical-align: top; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover td, tbody tr.sel td { background: var(--accent-soft); }
+  .chip { display: inline-block; padding: 0 8px; border-radius: 999px; background: var(--surface-2); font-size: 12px; }
+  pre { background: var(--surface-2); border-radius: 6px; padding: 12px; overflow: auto; font: 12px/1.5 "JetBrains Mono", monospace; margin: 16px 0 0; }
+  .empty { padding: 24px; color: var(--muted); text-align: center; }
+  input { height: 36px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--fg);
+          padding: 0 12px; font: 13px "JetBrains Mono", monospace; min-width: 280px; }
+  @media (max-width: 700px) { header { flex-wrap: wrap; padding: 12px; } main { padding: 12px; } .pill span { display: none; } }
+  h1 { font-size: 18px; margin: 0 0 4px; } h2 { font-size: 15px; margin: 24px 0 8px; }
+  .cards { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; box-shadow: var(--shadow); }
+  .card h3 { margin: 0; font-size: 15px; } .card p { margin: 4px 0; } .muted { color: var(--muted); font-size: 13px; }
+  .act { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  button.do, a.do { border: 1px solid var(--line); background: var(--surface-2); color: var(--fg); border-radius: 8px; padding: 8px 12px;
+           min-height: 40px; font: 500 13px "DM Sans", sans-serif; cursor: pointer; text-align: left; text-decoration: none; }
+  button.do:hover, a.do:hover { border-color: var(--accent); } button.do small { display: block; color: var(--muted); font-weight: 400; }
+  button.first { background: var(--accent-soft); border-color: var(--accent); }
+  a { color: var(--accent); } .ok { color: var(--ok); } .warn { color: var(--warn); } .no { color: var(--no); }
+  .pages { overflow-x: auto; } .sheet { position: relative; background: #fff; border-radius: 6px; margin: 12px 0; min-width: 760px; }
+  .key { display: inline-block; width: 12px; height: 12px; border: 2px solid #15803d; border-radius: 3px; margin: 0 6px -1px 0; }
+  .sheet img { display: block; width: 100%; }
+  .sheet a { position: absolute; border: 2px solid #15803d; background: rgba(21,128,61,.10); border-radius: 3px; }
+  .sheet a.waiting { border-color: #b45309; background: rgba(251,191,36,.25); }
+  .sheet a.unknown { border-color: #6f6a65; background: rgba(111,106,101,.10); }
+  .sheet a.shown { border-color: #c62828; background: rgba(198,40,40,.18); box-shadow: 0 0 0 4px rgba(198,40,40,.25); }
+  .fact { padding: 10px 0; border-top: 1px solid var(--line); white-space: pre-line; overflow-wrap: anywhere; }
+  .fact.shown { background: var(--accent-soft); margin: 0 -8px; padding: 10px 8px; border-radius: 6px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 0 0 16px; }
+  .row input { flex: 1; min-width: 200px; height: 40px; }
+  #said { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 10px 16px;
+          border-radius: 8px; max-width: 92vw; } #said:empty { display: none; }
+  @media (max-width: 700px) { .cards { grid-template-columns: 1fr; } header .pill { display: none; } header nav { margin-left: 0; order: 3; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><img src="static/logo.svg" alt="">Dossier</div>
+  <nav id="tabs"></nav>
+  <span class="spacer"></span>
+  <button class="pill" id="who" title="Who decides"></button>
+  <span class="status"><span class="dot" id="dot"></span><span id="site">…</span></span>
+  <button class="pill" id="theme" title="Light or dark (t)">◐</button>
+</header>
+<main id="main"></main>
+<div id="said" role="status"></div>
+<script>
+const $ = id => document.getElementById(id), main = $("main");
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const TABS = [["waiting", "To settle"], ["documents", "Documents"], ["search", "Search"]];
+const kept = k => localStorage.getItem("dossier-" + k) || "", keep = (k, v) => localStorage.setItem("dossier-" + k, v);
+const short = n => String(n || "").split("/").pop();
+async function call(path, body) {
+  const headers = kept("token") ? {Authorization: "Bearer " + kept("token")} : {};
+  if (body) headers["Content-Type"] = "application/json";
+  const r = await fetch(path, body ? {method: "POST", headers, body: JSON.stringify(body)} : {headers});
+  if (r.status === 401) { const t = prompt("Dossier's token"); if (t) { keep("token", t); return call(path, body); } }
+  if (!r.ok) { let why = r.statusText; try { why = (await r.json()).detail; } catch {} throw new Error(typeof why === "string" ? why : JSON.stringify(why)); }
+  return r;
+}
+const get = async path => (await call(path)).json();
+function say(text) { $("said").textContent = text; clearTimeout(say.t); say.t = setTimeout(() => $("said").textContent = "", 5000); }
+function person() { let p = kept("person"); if (!p) { p = (prompt("Your name, to go with what you decide") || "").trim(); if (p) keep("person", p); who(); } return p; }
+function who() { $("who").textContent = kept("person") ? "as " + kept("person") : "who are you?"; }
+$("who").onclick = () => { keep("person", ""); person(); };
+const state = n => n.state === "matched" ? `<span class="ok">${esc(short(n.entity_name))}</span>`
+  : n.state === "waiting" ? '<span class="warn">to settle</span>' : n.state === "not_a_thing" ? "no thing" : n.state === "new" ? "not asked yet" : "not in Lattice";
+
+async function waiting() {
+  const [names, joins, docs] = await Promise.all([get("api/names?state=waiting&limit=1000"), get("api/connections?state=waiting&limit=1000"), get("api/documents?limit=1000")]);
+  const doc = Object.fromEntries(docs.items.map(d => [d.id, d])), stuck = docs.items.filter(d => d.problem);
+  const seen = {};
+  await Promise.all([...new Set(names.items.map(n => n.document_id))].map(async id => {
+    for (const f of (await get(`api/facts?document=${id}&limit=1000`)).items) for (const n of f.names) seen[n.id] ??= f;
+  }));
+  let h = `<h1>${names.total + joins.total + stuck.length || "Nothing"} to settle</h1><p class="intro">Where Lattice can't be sure, you say. What you settle holds for later versions of the same document.</p>`;
+  if (names.items.length) h += "<h2>What is meant?</h2><div class=cards>" + names.items.map(n => { const f = seen[n.id]; return `<div class="card">
+    <h3>“${esc(n.text)}”</h3><p class="muted"><a href="#doc/${n.document_id}/${f?.id || ""}">${esc(f?.cite || doc[n.document_id]?.title)}</a></p>
+    ${f && f.text !== n.text ? `<p class="muted">${esc(f.text.slice(0, 180))}</p>` : ""}
+    <div class="act">${n.could_be.slice(0, 3).map((c, i) => `<button class="do ${i ? "" : "first"}" data-name="${n.id}" data-entity="${esc(c.id)}">${esc(short(c.name))}<small>${esc(c.description || c.kind)}</small></button>`).join("")}
+    <button class="do" data-name="${n.id}" data-entity="">None of these</button></div></div>`; }).join("") + "</div>";
+  if (joins.items.length) h += "<h2>On a drawing, and not in Lattice</h2><div class=cards>" + joins.items.map(c => `<div class="card">
+    <h3>${esc(short(c.start.entity_name))} → ${esc(short(c.end.entity_name))}</h3><p class="muted"><a href="#doc/${c.document_id}/${c.fact_id || ""}">${esc(doc[c.document_id]?.title)}</a></p>
+    <p class="muted">${c.relation ? `It would be “${esc(c.relation.replaceAll("_", " "))}”.` : "The site's setup has no relation for such a line, so it can only be left out."}</p>
+    <div class="act">${c.relation ? `<button class="do first" data-join="${c.id}" data-yes="1">It is so: add it to Lattice</button>` : ""}<button class="do" data-join="${c.id}" data-yes="">Leave it out</button></div></div>`).join("") + "</div>";
+  if (stuck.length) h += "<h2>Not read</h2><div class=cards>" + stuck.map(d => `<div class="card"><h3>${esc(d.title)}</h3><p>${esc(d.problem)}</p><a href="#doc/${d.id}">See its versions</a></div>`).join("") + "</div>";
+  main.innerHTML = h;
+}
+async function documents() {
+  const d = await get("api/documents?limit=1000");
+  main.innerHTML = `<h1>${d.total} documents and tables</h1><p class="intro"></p><div class="table-wrap"><table><thead><tr><th>Title</th><th>Type</th><th>Site</th><th></th></tr></thead><tbody>` +
+    d.items.map(x => `<tr data-go="#doc/${x.id}"><td><a href="#doc/${x.id}">${esc(x.title)}</a></td><td>${esc(x.type)}</td><td>${esc(x.site)}</td><td>${x.problem ? '<span class="warn">not read</span>' : x.gone ? "gone from its source" : ""}</td></tr>`).join("") +
+    (d.total ? "" : '<tr><td class="empty" colspan="4">Nothing read yet. A site\'s setup says what to read.</td></tr>') + "</tbody></table></div>";
+}
+async function one(id, shown) {
+  const d = await get("api/documents/" + id), v = d.versions.find(x => x.id === d.current);
+  const facts = v ? (await get(`api/facts?document=${id}&limit=1000`)) : {items: [], total: 0};
+  let h = `<h1>${esc(d.title)}</h1><p class="intro">${esc(d.type)} · ${esc(d.site)} · ${v ? `version ${v.number}, read ${esc(v.at.slice(0, 16).replace("T", " "))} UTC` : "not read"}</p>`;
+  for (const p of [d.problem, ...(v?.problems || [])].filter(Boolean)) h += `<p class="warn">${esc(p)}</p>`;
+  for (const x of d.versions.filter(x => x.state === "held")) h += `<div class="act"><button class="do" data-version="${x.id}" data-yes="1">Let version ${x.number} through</button><button class="do" data-version="${x.id}" data-yes="">Refuse it</button></div>`;
+  const page = f => f.names[0]?.state === "waiting" ? "waiting" : f.names[0]?.state === "matched" ? "" : "unknown";
+  if (v?.media === "application/pdf") { h += `<div class="pages">`; for (let n = 1; n <= v.pages; n++) h += `<div class="sheet"><img alt="Page ${n}" data-page="${v.id}/pages/${n}">` +
+    facts.items.filter(f => f.spot.page === n && f.spot.box && (f.id === shown || f.kind === "tag")).map(f => { const [a, b, c, e] = f.spot.box.map(x => x * 100);
+      return `<a class="${page(f)} ${f.id === shown ? "shown" : ""}" href="#doc/${id}/${f.id}" title="${esc(f.text)}" style="left:${a - .3}%;top:${b - .4}%;width:${c - a + .6}%;height:${e - b + .8}%"></a>`; }).join("") + "</div>";
+    h += "</div>"; if (facts.items.some(f => f.kind === "tag")) h += `<p class="muted"><i class="key"></i>in Lattice &nbsp; <i class="key" style="border-color:#b45309"></i>to settle &nbsp; <i class="key" style="border-color:#6f6a65"></i>not in Lattice</p>`; }
+  h += `<h2>What it says</h2>` + facts.items.filter(f => f.kind !== "tag" || f.id === shown).map(f => `<div class="fact ${f.id === shown ? "shown" : ""}" id="${f.id}">${f.data.heading ? `<b>${esc(f.data.heading)}</b>\n` : ""}${esc(f.text)}<div class="muted">${f.kind === "passage" ? "" : esc(f.kind.replaceAll("_", " ")) + " · "}<a href="#doc/${id}/${f.id}">${esc(f.cite.split(", ").slice(2).join(", ") || "here")}</a>${f.names.map(n => ` · ${esc(n.text)}: ${state(n)}`).join("")}</div></div>`).join("");
+  main.innerHTML = h;
+  document.querySelectorAll("img[data-page]").forEach(async i => { i.src = URL.createObjectURL(await (await call("api/versions/" + i.dataset.page)).blob()); });
+  if (shown) (document.querySelector(".sheet a.shown") || $(shown))?.scrollIntoView({block: "center"});
+}
+async function search(q = "") {
+  main.innerHTML = `<form class="row"><input id="q" placeholder="Words in a document, such as strainer" value="${esc(q)}" aria-label="Search"><button class="do first">Search</button></form><div id="found"></div>`;
+  document.querySelector("form").onsubmit = e => { e.preventDefault(); location.hash = "search/" + encodeURIComponent($("q").value); };
+  if (!q) return $("q").focus();
+  const d = await get("api/facts?limit=100&q=" + encodeURIComponent(q));
+  $("found").innerHTML = `<p class="intro">${d.total} found</p>` + d.items.map(f => `<div class="fact">${esc(f.text.slice(0, 500))}<div class="muted"><a href="#doc/${f.document_id}/${f.id}">${esc(f.cite)}</a></div></div>`).join("");
+}
+async function show() {
+  const [what, a, b] = (location.hash.slice(1) || "waiting").split("/").map(decodeURIComponent);
+  $("tabs").innerHTML = TABS.map(([k, t], i) => `<button data-go="#${k}" ${k === what || (what === "doc" && k === "documents") ? 'aria-current="page"' : ""}>${t}<kbd>${i + 1}</kbd></button>`).join("");
+  try { await ({waiting, documents, search: () => search(a), doc: () => one(a, b)}[what] || waiting)(); } catch (e) { main.innerHTML = `<p class="no">${esc(e.message)}</p>`; }
+}
+document.addEventListener("click", async e => {
+  const b = e.target.closest("button, tr[data-go]"); if (!b) return;
+  const d = b.dataset;
+  if (d.go) { location.hash = d.go; return; }
+  if (!d.name && !d.join && !d.version) return;
+  const by = person(); if (!by) return;
+  b.disabled = true;
+  try {
+    if (d.name) { await call(`api/names/${d.name}/decide`, {entity: d.entity || null, by}); say(d.entity ? "Settled, and Lattice knows" : "Settled: it names nothing"); }
+    if (d.join) { await call(`api/connections/${d.join}/decide`, {accept: !!d.yes, by}); say(d.yes ? "Added to Lattice" : "Left out"); }
+    if (d.version) { await call(`api/versions/${d.version}/decide`, {let_through: !!d.yes, by}); say(d.yes ? "Let through" : "Refused"); }
+    show();
+  } catch (err) { b.disabled = false; say(err.message); }
+});
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT" || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (TABS[+e.key - 1]) location.hash = TABS[+e.key - 1][0]; else if (e.key === "r") show(); else if (e.key === "t") toggleTheme();
+});
+window.addEventListener("hashchange", show);
+function toggleTheme() {
+  const dark = document.documentElement.getAttribute("data-theme") === "dark" ||
+    (!document.documentElement.getAttribute("data-theme") && matchMedia("(prefers-color-scheme: dark)").matches);
+  const next = dark ? "light" : "dark";
+  document.documentElement.setAttribute("data-theme", next); localStorage.setItem("theme", next);
+}
+document.getElementById("theme").addEventListener("click", toggleTheme);
+async function health() {
+  try { const h = await (await fetch("/healthz")).json(); document.getElementById("site").textContent = h.site || "";
+        document.getElementById("dot").className = "dot " + (h.ok ? "ok" : "no"); }
+  catch { document.getElementById("dot").className = "dot no"; }
+}
+who(); health(); setInterval(health, 15000); show();
+</script>
+</body>
+</html>

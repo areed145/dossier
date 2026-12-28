@@ -1,0 +1,12 @@
+# Dossier alone on one computer, with its records kept next to it. Send a site's setup to PUT /api/setups/<site>.
+site: local
+store: sqlite:///dossier.db
+files: dossier-files
+folders:
+  plant: ./documents            # a setup names it: at: plant
+databases:
+  cmms: sqlite:///cmms.db
+lattice:
+  url: http://localhost:8095
+  token: "${LATTICE_TOKEN}"
+every: 5m

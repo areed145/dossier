@@ -1,0 +1,54 @@
+# HTTP API
+
+Served by `dossier serve`, by default on port 8106. The OpenAPI page of a running node is at `/docs`.
+
+Every route here needs `Authorization: Bearer <token>` when the node has one. Lists of what was read are
+`{"items": [...], "total": n}`, with `limit` (up to 1000) and `offset`. `project` is a name from `GET /api/projects`.
+
+| Route | Takes | Does |
+|---|---|---|
+| `GET /api/info` |  | What this node is. |
+| `GET /api/projects` |  | The projects Dossier reads for. |
+| `GET /api/setups` |  | What each site has Dossier read. |
+| `GET /api/setups/{site}` |  | What one site has Dossier read. |
+| `PUT /api/setups/{site}` | A site's [setup](configuration.md#a-sites-setup) | Set a site up. In place of what the site had. The same setup again changes nothing; `dry_run` only checks it. Query: `by`, `dry_run`. |
+| `DELETE /api/setups/{site}` |  | Stop reading for a site. What was read is kept. Query: `by`. |
+| `POST /api/look` |  | Look at the sources now. Query: `site`. |
+| `GET /api/documents` |  | Every document and table. Query: `q`, `type`, `project`, `limit`, `offset`. |
+| `GET /api/documents/{document_id}` |  | One document with its versions. |
+| `GET /api/documents/{document_id}/changes` |  | What the newest version says that the last didn't. |
+| `GET /api/versions/{version_id}/file` |  | The version itself, as it came. |
+| `GET /api/versions/{version_id}/pages/{page}` |  | One page of a PDF, as a picture. |
+| `POST /api/versions/{version_id}/decide` | `{let_through, by}` | Let a held version through, or refuse it. |
+| `GET /api/facts` |  | What documents say. Each with its place in the document, and the things it names. Query: `q`, `entity`, `document`, `version`, `kind`, `type`, `project`, `site`, `limit`, `offset`. |
+| `GET /api/facts/{fact_id}` |  | One fact. |
+| `GET /api/names` |  | Names in documents, and which thing each is. `state=waiting` has those that need a person. Query: `state`, `document`, `project`, `limit`, `offset`. |
+| `POST /api/names/{name_id}/decide` | `{entity, by, why}` | Say which thing a name is. |
+| `GET /api/connections` |  | What drawings join, and whether Lattice has it. Query: `state`, `document`, `project`, `limit`, `offset`. |
+| `POST /api/connections/{connection_id}/decide` | `{accept, by, relation}` | Accept or refuse a connection. Accepted, it becomes a relation in Lattice. |
+
+Without a token: `GET /healthz`, `GET /readyz`, which also says what can't be reached, and the page at `/web`.
+
+## Errors
+
+| Status | When |
+|---|---|
+| 401 | The token is missing or wrong |
+| 403 | An agent or service tried to settle something |
+| 404 | There is no such thing |
+| 409 | It can't be done as things are now, such as letting a version through that isn't held |
+| 422 | The request or the setup is wrong, or Lattice refused. `detail` says why |
+| 502 | Lattice doesn't answer, so nothing was decided |
+
+## A fact
+
+```json
+{"id": "fact_…", "document_id": "doc_…", "version_id": "ver_…", "kind": "table_row",
+ "text": "TAG: LT-301; SERVICE: Level of SWD, high; ALARM: 85; TRIP: 95; UNIT: %",
+ "data": {"TAG": "LT-301", "ALARM": "85", "TRIP": "95"},
+ "spot": {"page": 1, "box": [0.62, 0.72, 0.93, 0.74]}, "confidence": 1.0,
+ "names": [{"text": "SWD", "state": "matched", "entity": "lt-…", "entity_name": "northfield/SWD"}],
+ "cite": "NF-PID-003, version 1, page 1"}
+```
+
+`box` is left, top, right and bottom, as shares of the page.

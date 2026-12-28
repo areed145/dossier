@@ -1,0 +1,53 @@
+# Configuration
+
+One YAML file per node (`--config` or `$DOSSIER_CONFIG`), then `DOSSIER_*` environment variables.
+`examples/dossier.local.yaml` is an example.
+
+| Key | Default | Means |
+|---|---|---|
+| `site` | `local` | The site events are published from |
+| `store` | `sqlite:///dossier.db` | Where the facts are: `sqlite:///path`, `postgresql://…`, or `memory` |
+| `files` | `dossier-files` | The folder for Dossier's own copy of every version |
+| `folders` | none | Folders that a setup may name, each with its path |
+| `databases` | none | Databases that a setup may name, each with its URL, or `${NAME}` |
+| `every` | `5m` | How often every source is looked at |
+| `keep` | 10 | How many versions of each document to keep |
+| `largest` | 50000000 | A file with more bytes isn't read |
+| `lattice` | none | `{url, token, timeout, source}`. Without it every name waits |
+| `http` | port 8106 | `{host, port, token}` |
+| `relay` | off | `{enabled, kinds}` |
+| `nats` | `nats://127.0.0.1:4222` | `{servers, creds, user, password, token}` |
+
+`${NAME}` reads the environment, and has to be the whole value.
+
+| Variable | Sets |
+|---|---|
+| `DOSSIER_CONFIG` | The config file |
+| `DOSSIER_SITE`, `DOSSIER_STORE`, `DOSSIER_FILES`, `DOSSIER_PORT`, `DOSSIER_TOKEN` | `site`, `store`, `files`, `http.port`, `http.token` |
+| `DOSSIER_NATS_URL` | `nats.servers`, and turns `relay.enabled` on |
+| `DOSSIER_NATS_USER`, `DOSSIER_NATS_PASSWORD`, `DOSSIER_NATS_CREDS` | `nats.user`, `nats.password`, `nats.creds` |
+
+## A site's setup
+
+Sent whole to `PUT /api/setups/<site>`.
+
+| Key | Means |
+|---|---|
+| `namespace` | The namespace in Lattice with the site's things |
+| `exercise` | The project isn't real. It can't share a namespace with one that is |
+| `names.patterns` | Regular expressions for the names to look for |
+| `names.scheme`, `names.prefix` | The identifier scheme in Lattice, and what identifiers start with that nobody writes down |
+| `names.classes` | Suggest only things of these entity classes |
+| `names.ask_from` | How close a thing must be before a person is asked (0.75) |
+| `sources` | `{name, type, at, documents or tables}`. `type` is `folder` or `database`; `at` is its name in the node's file |
+| `documents` | For a folder: `{match, type, reader}`. The first rule that fits a file has it |
+| `tables` | For a database: `{table, type, title, key, columns, names, most}` |
+| `connections` | `{start, end, relation, backward}`: which relation a line is, from the kinds it joins |
+
+## Readers
+
+| `type` | Reads | Options |
+|---|---|---|
+| `drawing` | A PDF from a drawing program | `through`: patterns for what sits in a line, such as valves. `instruments`: patterns for instrument tags. `lines`: patterns for line numbers |
+| `text` | Markdown, plain text, and PDF with text in it | None |
+| `rows` | A database table. Chosen for tables by itself | |

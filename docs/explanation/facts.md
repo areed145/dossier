@@ -1,0 +1,26 @@
+# Documents, versions and facts
+
+A **record source** is a folder or a database. Each file in the folder, and each table of the database, is a **document**.
+Each time its bytes change it has a new **version**, and a **reader** turns the version into **facts**.
+
+| Kind of fact | From | Its place |
+|---|---|---|
+| `tag` | A name on a drawing | Page and box |
+| `connection` | A line on a drawing between two things | Page and box |
+| `table_row` | A row of a table on a drawing | Page and box |
+| `note` | A text on a drawing that isn't a tag | Page and box |
+| `passage` | A section of a procedure or manual | Page and box, or line; and its heading |
+| `row` | A row of a database table | Its key |
+
+Only the facts of the **current** version are found by a search. Dossier keeps its own copy of the last ten versions, so a
+citation can still be opened after the file has changed.
+
+## When something is wrong
+
+- **A version that says less than half of what the last one did is held.** An export that stopped halfway looks just like
+  this. The last version counts until a person lets the new one through.
+- **A file that can't be read** leaves the last version in place, and says why.
+- **A source that can't be reached** changes nothing. Only a source that answers, and no longer has a document, marks it as
+  gone. What it said is kept.
+
+A better reader, or new name patterns in the setup, read every document again.

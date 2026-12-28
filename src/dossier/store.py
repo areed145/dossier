@@ -1,0 +1,350 @@
+"""What Dossier keeps: documents, their versions, facts and names, in its own tables, and each version's bytes in a folder."""
+
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any
+
+from relay import new_id
+
+from .db import Database, dumps, iso, loads, now
+from .models import Connection, Document, Fact, Name, Setup, Spot, Version
+from .readers import Read
+from .sources import Item
+
+NAMES_OF = """SELECT fn.fact_id, fn.role, n.* FROM dossier_fact_names fn JOIN dossier_names n ON n.id = fn.name_id
+              WHERE fn.fact_id IN ({}) ORDER BY n.text"""
+
+
+def _marks(ids: list[str]) -> str:
+    return ", ".join("?" * len(ids))
+
+
+def _like(word: str) -> str:
+    return "%" + word.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+class Store:
+    def __init__(self, db: Database, files: Path) -> None:
+        self.db, self.files = db, files
+        db.migrate()
+
+    # -- setups ------------------------------------------------------------------------------------------------------
+    def setups(self) -> dict[str, Setup]:
+        return {
+            r["site"]: Setup.model_validate(loads(r["body"])) for r in self.db.query("SELECT * FROM dossier_setups ORDER BY seq")
+        }
+
+    def setup_rows(self) -> list[dict[str, Any]]:
+        rows = self.db.query("SELECT site, body, at, by FROM dossier_setups ORDER BY seq")
+        return [{"site": r["site"], "at": r["at"], "by": r["by"], "setup": loads(r["body"])} for r in rows]
+
+    def put_setup(self, site: str, setup: Setup, by: str) -> None:
+        body, at = dumps(setup.stored()), iso(now())
+        if not self.db.execute("UPDATE dossier_setups SET body = ?, at = ?, by = ? WHERE site = ?", (body, at, by, site)):
+            self.db.execute("INSERT INTO dossier_setups (site, body, at, by) VALUES (?, ?, ?, ?)", (site, body, at, by))
+
+    def remove_setup(self, site: str) -> None:
+        self.db.execute("DELETE FROM dossier_setups WHERE site = ?", (site,))
+
+    # -- documents ---------------------------------------------------------------------------------------------------
+    @staticmethod
+    def _document(r: dict[str, Any]) -> Document:
+        return Document(**(r | {"gone": bool(r["gone"])}))
+
+    def document(self, document_id: str) -> Document:
+        if row := self.db.one("SELECT * FROM dossier_documents WHERE id = ?", (document_id,)):
+            return self._document(row)
+        raise LookupError(f"no document {document_id}")
+
+    def find(self, site: str, source: str, key: str) -> Document | None:
+        row = self.db.one("SELECT * FROM dossier_documents WHERE site = ? AND source = ? AND key = ?", (site, source, key))
+        return self._document(row) if row else None
+
+    def documents(self, sites: list[str] | None = None, type_: str | None = None, q: str | None = None) -> list[Document]:
+        where, args = ["1 = 1"], []
+        if sites is not None:
+            where.append(f"site IN ({_marks(sites)})" if sites else "1 = 0")
+            args += sites
+        if type_:
+            where.append("type = ?")
+            args.append(type_)
+        for word in (q or "").split():
+            where.append("(LOWER(title) LIKE ? ESCAPE '\\' OR LOWER(key) LIKE ? ESCAPE '\\')")
+            args += [_like(word)] * 2
+        rows = self.db.query(f"SELECT * FROM dossier_documents WHERE {' AND '.join(where)} ORDER BY site, type, title, key", args)
+        return [self._document(r) for r in rows]
+
+    def add_document(self, site: str, source: str, item: Item) -> Document:
+        at = str(iso(now()))
+        doc = Document(
+            id=f"doc_{new_id()}",
+            site=site,
+            source=source,
+            key=item.key,
+            title=item.title,
+            type=item.type,
+            first_seen=at,
+            updated=at,
+        )
+        self.db.execute(
+            "INSERT INTO dossier_documents (id, site, source, key, title, type, first_seen, updated) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (doc.id, site, source, item.key, item.title, item.type, at, at),
+        )
+        return doc
+
+    def change_document(self, document_id: str, **fields: Any) -> None:
+        fields["updated"] = iso(now())
+        sets = ", ".join(f"{k} = ?" for k in fields)
+        values = [int(v) if isinstance(v, bool) else v for v in fields.values()]
+        self.db.execute(f"UPDATE dossier_documents SET {sets} WHERE id = ?", (*values, document_id))
+
+    # -- versions ----------------------------------------------------------------------------------------------------
+    @staticmethod
+    def _version(r: dict[str, Any]) -> Version:
+        return Version(**{k: v for k, v in r.items() if k != "reading"} | {"problems": loads(r["problems"])})
+
+    def version(self, version_id: str) -> Version:
+        if row := self.db.one("SELECT * FROM dossier_versions WHERE id = ?", (version_id,)):
+            return self._version(row)
+        raise LookupError(f"no version {version_id}")
+
+    def versions(self, document_id: str) -> list[Version]:
+        rows = self.db.query("SELECT * FROM dossier_versions WHERE document_id = ? ORDER BY number DESC", (document_id,))
+        return [self._version(r) for r in rows]
+
+    def latest(self, document_id: str) -> tuple[str, str] | None:
+        """The newest version's bytes and how it was read, to tell whether there is anything new."""
+        row = self.db.one(
+            "SELECT sha256, reading FROM dossier_versions WHERE document_id = ? ORDER BY number DESC LIMIT 1", (document_id,)
+        )
+        return (row["sha256"], row["reading"]) if row else None
+
+    def add_version(self, doc: Document, content: bytes, media: str, reading: str, state: str, read: Read) -> Version:
+        sha = hashlib.sha256(content).hexdigest()
+        self._keep(sha, content)
+        last = self.db.one("SELECT MAX(number) AS n FROM dossier_versions WHERE document_id = ?", (doc.id,))
+        v = Version(
+            id=f"ver_{new_id()}",
+            document_id=doc.id,
+            number=((last or {}).get("n") or 0) + 1,
+            sha256=sha,
+            media=media,
+            state=state,
+            pages=read.pages,
+            facts=len(read.facts),
+            problems=read.problems,
+            at=str(iso(now())),
+        )
+        self.db.execute(
+            "INSERT INTO dossier_versions (id, document_id, number, sha256, reading, media, state, pages, facts, problems, at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (v.id, doc.id, v.number, sha, reading, media, state, v.pages, v.facts, dumps(v.problems), v.at),
+        )
+        self._add_facts(doc, v, read)
+        return v
+
+    def _add_facts(self, doc: Document, v: Version, read: Read) -> None:
+        ids = {r["text"]: r["id"] for r in self.db.query("SELECT id, text FROM dossier_names WHERE document_id = ?", (doc.id,))}
+        for seq, f in enumerate(read.facts):
+            fid = f"fact_{new_id()}"
+            self.db.execute(
+                "INSERT INTO dossier_facts (id, version_id, document_id, seq, kind, text, data, spot, confidence) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    fid,
+                    v.id,
+                    doc.id,
+                    seq,
+                    f.kind,
+                    f.text,
+                    dumps(f.data),
+                    dumps(f.spot.model_dump(exclude_none=True)),
+                    f.confidence,
+                ),
+            )
+            for said in f.names:
+                if said.text not in ids:
+                    ids[said.text] = f"name_{new_id()}"
+                    self.db.execute(
+                        "INSERT INTO dossier_names (id, document_id, site, text, state, at) VALUES (?, ?, ?, ?, 'new', ?)",
+                        (ids[said.text], doc.id, doc.site, said.text, v.at),
+                    )
+                self.db.execute(
+                    "INSERT INTO dossier_fact_names (fact_id, name_id, role) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+                    (fid, ids[said.text], said.role),
+                )
+
+    def set_version(self, version_id: str, state: str, by: str | None = None) -> None:
+        self.db.execute("UPDATE dossier_versions SET state = ?, by = COALESCE(?, by) WHERE id = ?", (state, by, version_id))
+
+    def make_current(self, doc: Document, version_id: str, by: str | None = None) -> None:
+        if doc.current and doc.current != version_id:
+            self.set_version(doc.current, "former")
+        self.set_version(version_id, "current", by)
+        self.change_document(doc.id, current=version_id, problem=None, gone=False)
+
+    def prune(self, document_id: str, keep: int) -> None:
+        """Forget the oldest versions, with their bytes when nothing else has the same."""
+        rows = self.db.query(
+            "SELECT id, sha256, state FROM dossier_versions WHERE document_id = ? ORDER BY number DESC", (document_id,)
+        )
+        for r in rows[keep:]:
+            if r["state"] == "current":
+                continue
+            self.db.execute("DELETE FROM dossier_versions WHERE id = ?", (r["id"],))
+            if not self.db.one("SELECT 1 AS x FROM dossier_versions WHERE sha256 = ?", (r["sha256"],)):
+                self._path(r["sha256"]).unlink(missing_ok=True)
+
+    def _path(self, sha: str) -> Path:
+        return self.files / sha[:2] / sha
+
+    def _keep(self, sha: str, content: bytes) -> None:
+        path = self._path(sha)
+        if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            part = path.with_suffix(".part")
+            part.write_bytes(content)
+            part.replace(path)
+
+    def content(self, v: Version) -> bytes:
+        try:
+            return self._path(v.sha256).read_bytes()
+        except FileNotFoundError as e:
+            raise LookupError(f"the bytes of {v.id} are no longer in {self.files}") from e
+
+    # -- facts -------------------------------------------------------------------------------------------------------
+    def facts(self, where: str, args: Iterable[Any], limit: int, offset: int = 0) -> tuple[list[Fact], int]:
+        """Facts that fit, with ``f`` the fact, ``v`` its version and ``d`` its document."""
+        tables = "dossier_facts f JOIN dossier_versions v ON v.id = f.version_id JOIN dossier_documents d ON d.id = f.document_id"
+        args = list(args)
+        count = self.db.one(f"SELECT COUNT(*) AS n FROM {tables} WHERE {where}", args)
+        rows = self.db.query(
+            f"SELECT f.*, v.number, d.title FROM {tables} WHERE {where} ORDER BY d.site, d.title, d.id, f.seq LIMIT ? OFFSET ?",
+            [*args, limit, offset],
+        )
+        names: dict[str, list[Name]] = {}
+        for i in range(0, len(rows), 500):
+            ids = [r["id"] for r in rows[i : i + 500]]
+            for n in self.db.query(NAMES_OF.format(_marks(ids)), ids):
+                fid, _ = n.pop("fact_id"), n.pop("role")
+                names.setdefault(fid, []).append(self._name(n))
+        out = []
+        for r in rows:
+            spot = Spot(**loads(r["spot"]))
+            cite = ", ".join(x for x in (r["title"], f"version {r['number']}", spot.said()) if x)
+            out.append(
+                Fact(
+                    id=r["id"],
+                    document_id=r["document_id"],
+                    version_id=r["version_id"],
+                    kind=r["kind"],
+                    text=r["text"],
+                    data=loads(r["data"]),
+                    spot=spot,
+                    confidence=r["confidence"],
+                    names=names.get(r["id"], []),
+                    cite=cite,
+                )
+            )
+        return out, int(count["n"]) if count else 0
+
+    # -- names -------------------------------------------------------------------------------------------------------
+    @staticmethod
+    def _name(r: dict[str, Any]) -> Name:
+        return Name(**{k: v for k, v in r.items() if k != "decision"} | {"could_be": loads(r["could_be"])})
+
+    def name(self, name_id: str) -> Name:
+        if row := self.db.one("SELECT * FROM dossier_names WHERE id = ?", (name_id,)):
+            return self._name(row)
+        raise LookupError(f"no name {name_id}")
+
+    def decision(self, name_id: str) -> int | None:
+        row = self.db.one("SELECT decision FROM dossier_names WHERE id = ?", (name_id,))
+        return row["decision"] if row else None
+
+    def names(
+        self, sites: list[str] | None = None, states: Iterable[str] = (), document_id: str | None = None, limit: int = 1_000_000
+    ) -> list[Name]:
+        """The names in what documents say now, those of former versions left out."""
+        where = [
+            """EXISTS (SELECT 1 FROM dossier_fact_names fn JOIN dossier_facts f ON f.id = fn.fact_id
+                    JOIN dossier_documents d ON d.current = f.version_id WHERE fn.name_id = n.id)"""
+        ]
+        args: list[Any] = []
+        if sites is not None:
+            where.append(f"n.site IN ({_marks(sites)})" if sites else "1 = 0")
+            args += sites
+        if states := list(states):
+            where.append(f"n.state IN ({_marks(states)})")
+            args += states
+        if document_id:
+            where.append("n.document_id = ?")
+            args.append(document_id)
+        rows = self.db.query(
+            f"SELECT n.* FROM dossier_names n WHERE {' AND '.join(where)} ORDER BY n.document_id, n.text LIMIT ?", [*args, limit]
+        )
+        return [self._name(r) for r in rows]
+
+    def set_name(self, name_id: str, state: str, **fields: Any) -> None:
+        could = [c.model_dump() for c in fields.pop("could_be", [])]
+        cols = {"state": state, "entity": None, "entity_name": None, "entity_kind": None, "decision": None, "by": None} | fields
+        cols |= {"could_be": dumps(could), "at": iso(now())}
+        sets = ", ".join(f"{k} = ?" for k in cols)
+        self.db.execute(f"UPDATE dossier_names SET {sets} WHERE id = ?", (*cols.values(), name_id))
+
+    # -- connections -------------------------------------------------------------------------------------------------
+    def connect(self, document_id: str, site: str, version_id: str) -> None:
+        """A row for each two things that a line of this version joins, unless there is one."""
+        rows = self.db.query(
+            """SELECT a.name_id AS a, b.name_id AS b FROM dossier_facts f
+               JOIN dossier_fact_names a ON a.fact_id = f.id AND a.role = 'start'
+               JOIN dossier_fact_names b ON b.fact_id = f.id AND b.role = 'end'
+               WHERE f.version_id = ? AND f.kind = 'connection'""",
+            (version_id,),
+        )
+        for r in rows:
+            self.db.execute(
+                "INSERT INTO dossier_connections (id, document_id, site, start_name, end_name, state, at) "
+                "VALUES (?, ?, ?, ?, ?, 'new', ?) ON CONFLICT DO NOTHING",
+                (f"con_{new_id()}", document_id, site, r["a"], r["b"], iso(now())),
+            )
+
+    def connections(
+        self, sites: list[str] | None = None, states: Iterable[str] = (), document_id: str | None = None, only: str | None = None
+    ) -> list[Connection]:
+        """The connections in what drawings say now, each with its fact."""
+        where, args = ["1 = 1"], []
+        for col, value in (("c.document_id", document_id), ("c.id", only)):
+            if value:
+                where.append(f"{col} = ?")
+                args.append(value)
+        if sites is not None:
+            where.append(f"c.site IN ({_marks(sites)})" if sites else "1 = 0")
+            args += sites
+        if states := list(states):
+            where.append(f"c.state IN ({_marks(states)})")
+            args += states
+        rows = self.db.query(
+            f"""SELECT c.*, MIN(f.id) AS fact_id FROM dossier_connections c
+                JOIN dossier_fact_names a ON a.name_id = c.start_name AND a.role = 'start'
+                JOIN dossier_fact_names b ON b.name_id = c.end_name AND b.role = 'end' AND b.fact_id = a.fact_id
+                JOIN dossier_facts f ON f.id = a.fact_id JOIN dossier_documents d ON d.current = f.version_id
+                WHERE {" AND ".join(where)}
+                GROUP BY c.id, c.document_id, c.site, c.start_name, c.end_name, c.state, c.relation, c.by, c.at ORDER BY c.id""",
+            args,
+        )
+        out = []
+        for r in rows:
+            start, end = self.name(r.pop("start_name")), self.name(r.pop("end_name"))
+            out.append(Connection(**r, start=start, end=end))
+        return out
+
+    def set_connection(self, connection_id: str, state: str, relation: str | None = None, by: str | None = None) -> None:
+        self.db.execute(
+            "UPDATE dossier_connections SET state = ?, relation = ?, by = ?, at = ? WHERE id = ?",
+            (state, relation, by, iso(now()), connection_id),
+        )

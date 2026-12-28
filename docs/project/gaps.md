@@ -1,0 +1,11 @@
+# Gaps
+
+- **Tried on made-up documents only.** The drawings were made for the exercises, by a program whose output is tidy. A real
+  one will find lines that don't quite meet and symbols not seen before.
+- **No scans.** A page that is a picture is reported and not read.
+- **No Word, Excel or DWG files.** Export them as PDF, or add a reader.
+- **Search is by words,** with every word needed. No ranking, and no search by meaning.
+- **One token for everything.** Whoever has it can read every project and can settle names as anyone. Don't put documents in it
+  that some of its users mustn't see.
+- **Tables are read whole each time,** up to 20,000 rows. A large table needs a view.
+- **No sign-in and no terminal console.**

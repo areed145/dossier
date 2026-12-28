@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "dossier": {
+      "type": "stdio",
+      "command": "${CLAUDE_PROJECT_DIR:-.}/.venv/bin/dossier",
+      "args": [
+        "mcp"
+      ]
+    }
+  }
+}
