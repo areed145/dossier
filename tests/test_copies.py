@@ -58,7 +58,8 @@ def test_a_picture_is_copied_only_when_the_setup_says_so():
 
 def test_a_column_that_is_not_there_is_told():
     got, problems = copied({"thing": "Tag", "take": {"model": "Type"}}, row(Tag="W-101"))
-    assert got == [{}] and problems == ["nothing here has Type, which the setup copies to Lattice"]
+    assert got == [{}] and problems == ["nothing here has Type, which the setup asks for"]
+    assert copied({"thing": "Tag", "take": {"model": "Type"}}, row(ITEM="Flow")) == ([{}], [])  # no such table at all
 
 
 def test_a_feature_of_a_map_has_its_properties():

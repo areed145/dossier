@@ -8,5 +8,4 @@ Work is tracked as issues in [Relay's repository](https://github.com/areed145/re
 **Next**
 
 - What Dossier has about a case's things, shown on the case in Conn.
-- Limits in a document compared with Sigint's.
 - Scanned drawings, with a model, once its cost is agreed.

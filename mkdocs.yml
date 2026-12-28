@@ -92,6 +92,7 @@ nav:
       - Reading drawings: explanation/drawings.md
       - Reading scans and photos: explanation/scans.md
       - What Lattice gets a copy of: explanation/copies.md
+      - Limits in documents: explanation/limits.md
       - Reading map files: explanation/maps.md
       - Reading Excel, CSV and Word files: explanation/office.md
   - Project:

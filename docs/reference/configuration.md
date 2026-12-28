@@ -40,9 +40,10 @@ Sent whole to `PUT /api/setups/<site>`.
 | `names.classes` | Suggest only things of these entity classes |
 | `names.ask_from` | How close a thing must be before a person is asked (0.75) |
 | `sources` | `{name, type, at, documents or tables}`. `type` is `folder` or `database`; `at` is its name in the node's file |
-| `documents` | For a folder: `{match, type, reader, copies}`. The first rule that fits a file has it |
-| `tables` | For a database: `{table, type, title, key, columns, names, most, copies}` |
+| `documents` | For a folder: `{match, type, reader, copies, limits}`. The first rule that fits a file has it |
+| `tables` | For a database: `{table, type, title, key, columns, names, most, copies, limits}` |
 | `copies` | [What Lattice gets a copy of](../explanation/copies.md), as a list of `{thing or title, where, take, pictures}` |
+| `limits` | [Which values are limits](../explanation/limits.md), as a list of `{thing or title, where, reading or reading_in, low, high, unit}` |
 | `connections` | `{start, end, relation, backward}`: which relation a line is, from the kinds it joins |
 
 ### What is copied to Lattice
@@ -51,11 +52,21 @@ Sent whole to `PUT /api/setups/<site>`.
 |---|---|
 | `thing` | The column that names the thing a row is about |
 | `title` | Instead of `thing`, for a document about one thing: a regular expression for the line that names it |
-| `where` | Only rows with these values, such as `{ITEM: Motor power}` |
+| `where` | Only rows whose whole values fit these regular expressions, such as `{ITEM: Motor power}` |
 | `take` | Lattice's attribute with its column, such as `{serial_number: serial}`. A list of columns is put together, such as `[LARGEST, UNIT]` |
 | `pictures` | `true` to copy from scans too, where a letter can be wrong |
 
 It works on the rows of tables, and on the features of a map by their properties.
+
+### Which values are limits
+
+| Key of a rule in `limits` | Means |
+|---|---|
+| `thing`, `title`, `where` | As above. `thing` may be a column with more words in it, such as "Level of SWD, high", when they have one name |
+| `reading` | The reading that is limited, by its role in Sigint, such as `level` |
+| `reading_in` | Instead of `reading`, the column that says it |
+| `low`, `high` | Columns with a value that the reading shouldn't be below, or above |
+| `unit` | The column with the unit |
 
 ## Readers
 

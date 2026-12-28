@@ -152,8 +152,9 @@ class Store:
         for seq, f in enumerate(read.facts):
             fid = f"fact_{new_id()}"
             self.db.execute(
-                "INSERT INTO dossier_facts (id, version_id, document_id, seq, kind, text, data, spot, confidence, copies) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO dossier_facts "
+                "(id, version_id, document_id, seq, kind, text, data, spot, confidence, copies, limits) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     fid,
                     v.id,
@@ -165,6 +166,7 @@ class Store:
                     dumps(f.spot.model_dump(exclude_none=True)),
                     f.confidence,
                     dumps(f.copies),
+                    dumps(f.limits),
                 ),
             )
             for said in f.names:
@@ -250,6 +252,7 @@ class Store:
                     spot=spot,
                     confidence=r["confidence"],
                     copies=loads(r["copies"]),
+                    limits=loads(r["limits"]),
                     names=names.get(r["id"], []),
                     cite=cite,
                 )

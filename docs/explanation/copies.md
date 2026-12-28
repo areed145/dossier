@@ -44,7 +44,8 @@ same goes for a title that names no thing, or two.
 ## What isn't copied
 
 - **Limits,** such as a trip setting. A drawing, a procedure and the control system can each be right about their own, and Lattice
-  would have to choose. See [one tank, three pieces](scope.md#one-tank-three-pieces).
+  would have to choose. Name them as
+  [limits](limits.md) instead.
 - **Readings.** They are the historian's.
 - **What was read from a picture,** unless the rule says `pictures: true`. A 3 can be read as an 8, and nobody would see it in a serial
   number.

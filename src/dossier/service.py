@@ -21,11 +21,11 @@ import pdfplumber
 
 from .bus import Bus, Outbox
 from .config import Config
-from .copies import mark
+from .copies import limits, mark
 from .db import Database, dumps
 from .lattice import Lattice, LatticeAway, LatticeRefused
 from .maps import bounds, together
-from .models import Connection, Document, Fact, Layer, Name, Plan, Setup, SourceRule, Version
+from .models import Connection, Document, Fact, Layer, Limit, Name, Plan, Setup, SourceRule, Version
 from .readers import CannotRead, Names, Read, Reader, build_reader
 from .scan import pictures
 from .settings import parse_duration
@@ -237,7 +237,12 @@ class DossierService:
                 self.store.change_document(doc.id, problem=item.problem)
             return 0
         reader = build_reader(item.reader)
-        how = [item.reader, reader.version, setup.names.patterns, *(c.model_dump(mode="json") for c in item.copies)]
+        how = [
+            item.reader,
+            reader.version,
+            setup.names.patterns,
+            *(c.model_dump(mode="json") for c in [*item.copies, *item.limits]),
+        ]
         reading = hashlib.sha256(dumps(how).encode()).hexdigest()
         if self.store.latest(doc.id) == (hashlib.sha256(item.content).hexdigest(), reading):
             return 0
@@ -252,6 +257,7 @@ class DossierService:
         try:
             read, state, problem = reader.read(item.content, item.media, names), "current", None
             mark(read, item.copies, names)
+            limits(read, item.limits, names)
         except CannotRead as e:
             read, state, problem = Read([]), "failed", str(e)
         except Exception as e:  # a reader is a plug-in, and a file can be anything: this one only is not read
@@ -529,6 +535,35 @@ class DossierService:
             where.append(f"d.site IN ({', '.join('?' * len(sites))})" if sites else "1 = 0")
             args += sites
         return self.store.facts(" AND ".join(where), args, limit, offset)
+
+    def limits(self, project: str | None = None, entity: str | None = None) -> list[Limit]:
+        """The limits that documents give now, of the things that are known. One whose name still waits isn't among them, and
+        neither is one in a document that its source no longer has."""
+        spaces = {site: setup.namespace for site, setup in self.store.setups().items()}
+        sites, out = self.sites_of(project), []
+        where = "f.limits <> '[]' AND d.current = f.version_id AND d.gone = 0"
+        for f in self.store.facts(where, [], 1_000_000)[0]:
+            if f.site not in spaces or (sites is not None and f.site not in sites):
+                continue
+            at = self.store.version(f.version_id).at
+            for x in f.limits:
+                n = next(n for n in f.names if n.text == x["thing"])
+                if not n.entity or entity not in (None, n.entity):
+                    continue
+                told = "\n".join((f.document_id, x["thing"], x["reading"], x["way"], x["called"]))
+                out.append(
+                    Limit(
+                        id=f"lim_{hashlib.sha256(told.encode()).hexdigest()[:16]}",
+                        namespace=spaces[f.site],
+                        entity=n.entity,
+                        entity_name=n.entity_name,
+                        fact_id=f.id,
+                        at=at,
+                        **f.model_dump(include={"site", "document_id", "cite"}),
+                        **{k: v for k, v in x.items() if k != "thing"},
+                    )
+                )
+        return out
 
     # -- maps --------------------------------------------------------------------------------------------------------
     def layers(self, project: str | None = None) -> list[Layer]:

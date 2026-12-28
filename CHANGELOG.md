@@ -18,6 +18,8 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - A thing's maker, serial number, rating and whatever else a site's setup names under `copies` go to Lattice, with their source and date, and are taken away when no
   document says them. What Dossier tells Lattice is now under the record source it is from, such as `dossier.cmms`, so that the ontology can say whose word
   goes first (areed145/relay#596).
+- The limits that a document gives for a reading, such as a trip setting on a drawing, at `GET /api/limits` and in the MCP tool `list_limits`, for Sigint to
+  show beside its own (areed145/relay#591).
 - Connections on drawings, compared with Lattice's relations and added there when a person accepts them.
 - The HTTP API, a read-only MCP server, events on Relay as `records.<site>.*`, a command line and a demo.
 - A logo in the family of the other pieces, drawn by `branding/make_logo.py`.
