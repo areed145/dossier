@@ -91,6 +91,7 @@ nav:
       - Names and things: explanation/names.md
       - Reading drawings: explanation/drawings.md
       - Reading map files: explanation/maps.md
+      - Reading Excel and CSV files: explanation/office.md
   - Project:
       - project/index.md
       - Plan: project/plan.md

@@ -5,3 +5,4 @@
 - [Names and things](names.md): how the words in a document are tied to things in Lattice.
 - [Reading drawings](drawings.md): how a drawing is read without a model, and what can't be read that way.
 - [Reading map files](maps.md): coordinate systems, and which shapes go to Lattice.
+- [Reading Excel and CSV files](office.md): which row has the columns' names, and what is left out.

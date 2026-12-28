@@ -20,11 +20,12 @@ import pyproj
 import shapefile
 
 from .models import Spot
+from .office import opened, some
 from .readers import CannotRead, Found, Names, Read, Said, columns_said
 
 DEPTH = {"Point": 0, "MultiPoint": 1, "LineString": 1, "MultiLineString": 2, "Polygon": 2, "MultiPolygon": 3}
 MOST_FEATURES = 50_000
-MOST_UNPACKED = 500_000_000  # bytes; a small zip can hold a great deal
+
 MOST_POSITIONS = 10_000  # in the shape of one thing: Lattice takes no more
 ROUGH = 10.0  # meters; a conversion that is less sure than this is said
 
@@ -73,7 +74,7 @@ class MapReader:
         self.system = _system(system, "the setup") if system else None
 
     def read(self, content: bytes, media: str, names: Names) -> Read:
-        layers = list(_shapefiles(content)) if content.startswith(b"PK") else [_geojson(content)]
+        layers = list(_shapefiles(content)) if opened(content) else [_geojson(content)]
         facts: list[Found] = []
         problems: list[str] = []
         shapes: dict[str, list[dict[str, Any]]] = {}
@@ -101,8 +102,7 @@ class MapReader:
                     if said.role == "thing":
                         shapes.setdefault(said.text, []).append(fact.data["geometry"])
             if empty:
-                some = ", ".join(map(str, empty[:10])) + (" and more" if len(empty) > 10 else "")
-                problems.append(f"{f'{layer}: ' if layer else ''}no shape that can be read in feature {some}")
+                problems.append(f"{f'{layer}: ' if layer else ''}no shape that can be read in feature {some(empty)}")
         for text, own_shapes in shapes.items():
             try:
                 together(own_shapes)
@@ -195,13 +195,7 @@ def _geojson(content: bytes) -> tuple[str, pyproj.CRS | None, list[Feature]]:
 
 
 def _shapefiles(content: bytes) -> Iterator[tuple[str, pyproj.CRS | None, list[Feature]]]:
-    try:
-        z = zipfile.ZipFile(io.BytesIO(content))
-    except zipfile.BadZipFile as e:
-        raise CannotRead("the zip is damaged") from e
-    with z:
-        if sum(i.file_size for i in z.infolist()) > MOST_UNPACKED:
-            raise CannotRead(f"it unpacks to more than {MOST_UNPACKED:,} bytes")
+    with zipfile.ZipFile(io.BytesIO(content)) as z:
         inside = {i.filename.lower(): i for i in z.infolist() if not i.filename.startswith("__MACOSX/")}
         layers = sorted(n for n in inside if n.endswith(".shp"))
         if not layers:
