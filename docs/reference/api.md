@@ -53,5 +53,5 @@ Without a token: `GET /healthz`, `GET /readyz`, which also says what can't be re
  "cite": "NF-PID-003, version 1, page 1"}
 ```
 
-`box` is left, top, right and bottom, as shares of the page. `spot.scan` is true when the fact was read from a picture,
+`box` is left, top, right and bottom, as shares of the page. `spot.picture` is true when the fact was read from a picture,
 and then `cite` ends with that.

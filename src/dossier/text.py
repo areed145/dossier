@@ -73,7 +73,7 @@ class TextReader:
         for s in sections:
             body = "\n".join(s.lines).strip()
             if body:
-                spot = Spot(page=s.page, line=s.line, heading=s.heading or None, box=s.box, scan=s.scan)
+                spot = Spot(page=s.page, line=s.line, heading=s.heading or None, box=s.box, picture=s.scan)
                 facts.append(Found("passage", body, spot, names.said(f"{s.heading}\n{body}"), {"heading": s.heading}, s.sure))
             facts += s.rows
         return Read(facts, pages, problems)

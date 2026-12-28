@@ -45,7 +45,7 @@ def test_a_scanned_procedure_has_the_sections_and_names_of_the_original():
     want, got = read({"type": "text"}, PROCEDURE), read({"type": "text"}, as_file(scanned(PROCEDURE)))
     names = {f.spot.heading: {n.text for n in f.names} for f in want.facts if f.spot.heading}
     assert {f.spot.heading: {n.text for n in f.names} for f in got.facts if f.spot.heading} == names
-    assert all(f.spot.scan for f in got.facts) and got.facts[1].spot.said().endswith("read from a picture")
+    assert all(f.spot.picture for f in got.facts) and got.facts[1].spot.said().endswith("read from a picture")
     assert "its text was recognized" in got.problems[0]
 
 
@@ -63,7 +63,7 @@ def test_a_scanned_drawing_has_its_tags_and_tables_and_says_that_it_has_no_conne
     want, got = read(DRAWING, SHEET), read(DRAWING, as_file(scanned(SHEET)))
     tags = {f.text: f for f in got.facts if f.kind == "tag"}
     assert sorted(tags) == sorted({f.text for f in want.facts if f.kind == "tag"})
-    assert tags["LT-301"].data == {"part": "instrument"} and tags["LT-301"].spot.scan
+    assert tags["LT-301"].data == {"part": "instrument"} and tags["LT-301"].spot.picture
     assert [f.data for f in got.facts if f.kind == "table_row"] == [f.data for f in want.facts if f.kind == "table_row"]
     assert not any(f.kind == "connection" for f in got.facts) and any("no connections" in p for p in got.problems)
 

@@ -170,7 +170,7 @@ def table_facts(t: Table, page: int, heading: str | None, names: Names) -> Itera
         data = {h.text: " ".join(p.text for p in cell) for h, cell in zip(t.head, row, strict=True) if cell}
         pieces = [p for cell in row for p in cell]
         text = "; ".join(f"{k}: {v}" for k, v in data.items())
-        spot = Spot(page=page, heading=heading or None, box=around(pieces), scan=True)
+        spot = Spot(page=page, heading=heading or None, box=around(pieces), picture=True)
         yield Found("table_row", text, spot, names.said(text), data, min(p.sure for p in pieces))
 
 

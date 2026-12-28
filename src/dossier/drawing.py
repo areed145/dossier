@@ -171,7 +171,7 @@ class DrawingReader:
                 if under and known(tag := f"{a.text}-{b.text}"):
                     tags.append(([a, b], tag))
         for pieces, tag in tags:
-            spot = Spot(page=number, box=scan.around(pieces), scan=True)
+            spot = Spot(page=number, box=scan.around(pieces), picture=True)
             part = self._part(self._symbol(tag, spot.box or (0, 0, 0, 0), (0, 0, 0, 0)))
             out.facts.append(Found("tag", tag, spot, [Said(tag)], part, min(p.sure for p in pieces)))
         for x in lines:
@@ -186,7 +186,7 @@ class DrawingReader:
         ]
         sure = {p.text: p.sure for p in rest}
         for text, box in _notes(phrases):
-            at = Spot(page=number, box=(box[0] / w, box[1] / h, box[2] / w, box[3] / h), scan=True)
+            at = Spot(page=number, box=(box[0] / w, box[1] / h, box[2] / w, box[3] / h), picture=True)
             out.facts.append(Found("note", text, at, names.said(text), confidence=sure.get(text, min(sure.values()))))
 
     def _page(self, page: Any, names: Names, out: Read) -> None:
