@@ -223,7 +223,8 @@ class Store:
         args = list(args)
         count = self.db.one(f"SELECT COUNT(*) AS n FROM {tables} WHERE {where}", args)
         rows = self.db.query(
-            f"SELECT f.*, v.number, d.title FROM {tables} WHERE {where} ORDER BY d.site, d.title, d.id, f.seq LIMIT ? OFFSET ?",
+            f"SELECT f.*, v.number, d.title, d.site FROM {tables} WHERE {where} ORDER BY d.site, d.title, d.id, f.seq "
+            f"LIMIT ? OFFSET ?",
             [*args, limit, offset],
         )
         names: dict[str, list[Name]] = {}
@@ -241,6 +242,7 @@ class Store:
                     id=r["id"],
                     document_id=r["document_id"],
                     version_id=r["version_id"],
+                    site=r["site"],
                     kind=r["kind"],
                     text=r["text"],
                     data=loads(r["data"]),

@@ -43,7 +43,7 @@ Without a token: `GET /healthz`, `GET /readyz`, which also says what can't be re
 ## A fact
 
 ```json
-{"id": "fact_…", "document_id": "doc_…", "version_id": "ver_…", "kind": "table_row",
+{"id": "fact_…", "document_id": "doc_…", "version_id": "ver_…", "site": "northfield", "kind": "table_row",
  "text": "TAG: LT-301; SERVICE: Level of SWD, high; ALARM: 85; TRIP: 95; UNIT: %",
  "data": {"TAG": "LT-301", "ALARM": "85", "TRIP": "95"},
  "spot": {"page": 1, "box": [0.62, 0.72, 0.93, 0.74]}, "confidence": 1.0,

@@ -1,7 +1,7 @@
 # The kinds Dossier publishes. Register them at the hub, and add `records` to Relay's `topology.domains`.
 kinds:
   - kind: records.site.set_up
-    title: What a site has Dossier read was set or changed
+    description: What a site has Dossier read was set or changed
     owner: dossier
     versions:
       1:
@@ -12,7 +12,7 @@ kinds:
           namespace: {type: string}
           holds: {type: object}
   - kind: records.site.taken_down
-    title: Dossier stopped reading for a site
+    description: Dossier stopped reading for a site
     owner: dossier
     versions:
       1:
@@ -22,7 +22,7 @@ kinds:
           site: {type: string}
           namespace: {type: string}
   - kind: records.document.read
-    title: A new version of a document was read, and is the current one
+    description: A new version of a document was read, and is the current one
     owner: dossier
     versions:
       1:
@@ -39,7 +39,7 @@ kinds:
           facts: {type: integer}
           problems: {type: array, items: {type: string}}
   - kind: records.document.held
-    title: A new version says far less than the one before, and waits for a person
+    description: A new version says far less than the one before, and waits for a person
     owner: dossier
     versions:
       1:
@@ -57,7 +57,7 @@ kinds:
           problems: {type: array, items: {type: string}}
           why: {type: string}
   - kind: records.document.failed
-    title: A new version could not be read
+    description: A new version could not be read
     owner: dossier
     versions:
       1:
@@ -75,7 +75,7 @@ kinds:
           problems: {type: array, items: {type: string}}
           why: {type: string}
   - kind: records.document.let_through
-    title: A person let a held version through
+    description: A person let a held version through
     owner: dossier
     versions:
       1:
@@ -91,7 +91,7 @@ kinds:
           number: {type: integer}
           by: {type: string}
   - kind: records.document.refused
-    title: A person refused a held version
+    description: A person refused a held version
     owner: dossier
     versions:
       1:
@@ -107,7 +107,7 @@ kinds:
           number: {type: integer}
           by: {type: string}
   - kind: records.document.gone
-    title: A source no longer has a document
+    description: A source no longer has a document
     owner: dossier
     versions:
       1:
@@ -120,7 +120,7 @@ kinds:
           title: {type: string}
           type: {type: string}
   - kind: records.names.waiting
-    title: Names in a document wait for a person to say which things they are
+    description: Names in a document wait for a person to say which things they are
     owner: dossier
     versions:
       1:
@@ -133,7 +133,7 @@ kinds:
           title: {type: string}
           names: {type: array, items: {type: string}}
   - kind: records.name.decided
-    title: A person said which thing a name is, or that it is none
+    description: A person said which thing a name is, or that it is none
     owner: dossier
     versions:
       1:
@@ -149,7 +149,7 @@ kinds:
           entity: {type: [string, "null"]}
           by: {type: string}
   - kind: records.connection.waiting
-    title: A drawing joins two things, and Lattice has nothing between them
+    description: A drawing joins two things, and Lattice has nothing between them
     owner: dossier
     versions:
       1:
@@ -164,7 +164,7 @@ kinds:
           end: {type: string}
           relation: {type: [string, "null"]}
   - kind: records.connection.accepted
-    title: A person said that a connection is so, and Lattice has it now
+    description: A person said that a connection is so, and Lattice has it now
     owner: dossier
     versions:
       1:
@@ -180,7 +180,7 @@ kinds:
           relation: {type: [string, "null"]}
           by: {type: string}
   - kind: records.connection.refused
-    title: A person left a connection out
+    description: A person left a connection out
     owner: dossier
     versions:
       1:
