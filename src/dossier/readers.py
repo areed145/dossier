@@ -21,7 +21,8 @@ class CannotRead(Exception):
 
 @dataclass
 class Said:
-    """A name in a fact, as written, and its part in it: ``start`` and ``end`` of a connection, else ``about``."""
+    """A name in a fact, as written, and its part in it: ``start`` and ``end`` of a connection, ``thing`` when a map's
+    feature is that thing, else ``about``."""
 
     text: str
     role: str = "about"
@@ -62,6 +63,16 @@ class Names:
 
     def whole(self, text: str) -> bool:
         return self.any.fullmatch(text) is not None
+
+
+def columns_said(told: dict[str, Any], columns: list[str], names: Names, own: str | None = None) -> tuple[str, list[Said]]:
+    """What a row or a feature says, in words, and the names in it: the whole value of ``columns``, and any in the other texts but
+    its ``own`` name. A taxiway called A1 isn't about gate A1."""
+    told = {k: v for k, v in told.items() if v is not None and v != ""}
+    whole = [Said(str(told[c]).strip()) for c in columns if c in told]
+    free = [s for k, v in told.items() if k not in columns and k != own and isinstance(v, str) for s in names.said(v)]
+    text = "; ".join(f"{k.replace('_', ' ').strip()}: {v}" for k, v in told.items())
+    return text, list({s.text: s for s in [*whole, *free] if s.text}.values())
 
 
 class Reader(Protocol):

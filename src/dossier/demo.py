@@ -38,6 +38,7 @@ class FakeLattice:
 
     def __init__(self) -> None:
         self.records: dict[str, str | None] = {}
+        self.attributes: dict[str, dict[str, Any]] = {}  # what each record says of its thing
         self.decisions: dict[int, tuple[str, str]] = {}
         self.relations: list[dict[str, Any]] = []
         for well in ("W-101", "W-102", "W-103", "W-104"):
@@ -85,9 +86,14 @@ class FakeLattice:
             for x in body["relations"]:
                 self.relate(x["type"], x["from"].removeprefix("lt-"), x["to"].removeprefix("lt-"), body["source"], x["key"])
         elif what == "records" and method == "DELETE":
-            self.records.pop(unquote(rest).replace("/", ":", 1), None)
+            self.records.pop(ref := unquote(rest).replace("/", ":", 1), None)
+            self.attributes.pop(ref, None)
         elif what == "records":
-            self.records |= {f"{body['source']}:{x['key']}": None for x in body["records"]}
+            for x in body["records"]:
+                ref = f"{body['source']}:{x['key']}"
+                named = [self._named(f"{k}={v}") for k, v in x.get("identifiers", {}).items()]
+                self.records[ref] = named[0] if named else self.records.get(ref)
+                self.attributes[ref] = x.get("attributes", {})
         elif what == "decisions" and method == "DELETE":
             self.decisions.pop(int(rest))
         elif what == "decisions":

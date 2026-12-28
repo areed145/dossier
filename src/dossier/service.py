@@ -23,7 +23,8 @@ from .bus import Bus, Outbox
 from .config import Config
 from .db import Database, dumps
 from .lattice import Lattice, LatticeAway, LatticeRefused
-from .models import Connection, Document, Fact, Name, Plan, Setup, SourceRule, Version
+from .maps import bounds, together
+from .models import Connection, Document, Fact, Layer, Name, Plan, Setup, SourceRule, Version
 from .readers import CannotRead, Names, Read, Reader, build_reader
 from .settings import parse_duration
 from .sources import Item, SourceAway, build_source
@@ -333,6 +334,7 @@ class DossierService:
             told = {"document_id": document_id, "title": docs[document_id].title, "names": [n.text for n in of_it]}
             self._event("names.waiting", document_id, site, told)
         await self._compare(site, setup)
+        await self._shapes(site, setup)
 
     def _ref(self, setup: Setup, doc: Document, n: Name) -> tuple[str, str]:
         """What Lattice knows a name by: its identifier, or once a person has said what it is, Dossier's own record of that."""
@@ -358,6 +360,39 @@ class DossierService:
                         self._told(c, relation),
                         entities=[str(c.start.entity), str(c.end.entity)],
                     )
+
+    async def _shapes(self, site: str, setup: Setup) -> None:
+        """Tell Lattice the shape that a map has of each thing whose name is matched, and take back what no map says now."""
+        names = {n.id: n for n in self.store.names([site])}
+        docs = {d.id: d for d in self.store.documents([site])}
+        sent, now_, records = self.store.sent_shapes(site), {}, []
+        for name_id, (at, shapes) in self.store.shapes(site).items():
+            n = names[name_id]
+            if n.state != "matched":
+                continue
+            try:
+                geometry = together(shapes)
+            except ValueError:  # the reader has said so, in the version's problems
+                continue
+            now_[n.id] = hashlib.sha256(dumps([n.entity, n.by, geometry]).encode()).hexdigest()
+            if sent.get(n.id) != now_[n.id]:
+                key = self._key(docs[n.document_id], n.text)
+                record: dict[str, Any] = {"key": key, "attributes": {"geometry": geometry}, "observed_at": at}
+                if not n.by:
+                    record["identifiers"] = {setup.names.scheme: f"{setup.names.prefix}{n.text}"}
+                records.append(record)
+        try:
+            await self.lattice.shapes(setup.namespace, records)
+            for name_id in sent.keys() - now_.keys():
+                n = self.store.name(name_id)
+                key = self._key(docs[n.document_id], n.text)
+                await self.lattice.shape_no_more(setup.namespace, key, joined=n.state == "matched" and n.by is not None)
+        except LatticeRefused as e:
+            raise LatticeAway(f"Lattice refused the shape of a thing: {e}") from e
+        with self.db.transaction():
+            for name_id in sent.keys() | now_.keys():
+                if sent.get(name_id) != now_.get(name_id):
+                    self.store.sent_shape(name_id, now_.get(name_id))
 
     async def _standing(self, setup: Setup, c: Connection) -> tuple[str, str | None]:
         """Whether Lattice has a connection, or what it would be there."""
@@ -397,6 +432,7 @@ class DossierService:
             self.store.set_name(n.id, "new")  # should the next step fail, nothing says what Lattice no longer has
         if entity:
             reason = why or f"“{n.text}” in {doc.title}"
+            self.store.sent_shape(n.id, None)  # its record is written anew, without one
             said["decision"] = await self.lattice.means(setup.namespace, key, said["entity"], by, reason)
         with self.db.transaction():
             self.store.set_name(n.id, "matched" if entity else "not_a_thing", by=by, **said)
@@ -411,6 +447,7 @@ class DossierService:
             self._event("name.decided", n.id, n.site, told, actor=by, entities=[said["entity"]] if entity else [])
         with contextlib.suppress(LatticeAway):
             await self._compare(n.site, setup)
+            await self._shapes(n.site, setup)
         return self.store.name(n.id)
 
     async def decide_connection(self, connection_id: str, accept: bool, by: str, relation: str | None = None) -> Connection:
@@ -482,6 +519,35 @@ class DossierService:
             where.append(f"d.site IN ({', '.join('?' * len(sites))})" if sites else "1 = 0")
             args += sites
         return self.store.facts(" AND ".join(where), args, limit, offset)
+
+    # -- maps --------------------------------------------------------------------------------------------------------
+    def layers(self, project: str | None = None) -> list[Layer]:
+        """The map files as they are now, each as a layer to draw."""
+        out = []
+        for doc in self.store.documents(self.sites_of(project)):
+            if doc.current and (found := self._features(doc.current)):
+                v = self.store.version(doc.current)
+                box = bounds([f.data["geometry"] for f in found])
+                about = doc.model_dump(include={"id", "site", "type", "source", "gone"})
+                out.append(Layer(**about, name=doc.title, version=v.number, features=len(found), bounds=box))
+        return out
+
+    def layer(self, document_id: str) -> dict[str, Any]:
+        """One layer as a GeoJSON FeatureCollection. A feature's properties are those of its file, with the fact it is, where to
+        look it up, the thing it is once that is known, and the things it names."""
+        doc = self.store.document(document_id)
+        if not doc.current or not (found := self._features(doc.current)):
+            raise LookupError(f"{doc.title} is no map, or has nothing on it that can be read")
+        features = []
+        for f in found:
+            own = next((n.entity for n in f.names if n.text == f.data["thing"]), None)
+            about = {"fact_id": f.id, "cite": f.cite, "names": [{"text": n.text, "entity": n.entity} for n in f.names]}
+            about |= {"entity": own} if own else {}
+            features.append({"type": "Feature", "properties": f.data["properties"] | about, "geometry": f.data["geometry"]})
+        return {"type": "FeatureCollection", "features": features}
+
+    def _features(self, version_id: str) -> list[Fact]:
+        return self.facts(version_id=version_id, kind="feature", limit=1_000_000)[0]
 
     def fact(self, fact_id: str) -> Fact:
         found, _ = self.store.facts("f.id = ?", [fact_id], 1)

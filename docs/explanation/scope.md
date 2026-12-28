@@ -55,6 +55,7 @@ and serving all of it.
 | Belongs elsewhere | Whose |
 |---|---|
 | Which thing a name is: the answer, and keeping it | Lattice |
+| Drawing a map | Conn |
 | Whether a limit in a document should be an alarm | Sigint, when a person says so |
 | Doing what a procedure says | Dispatch |
 | Changing anything in a system that was read | Nobody, through Dossier |

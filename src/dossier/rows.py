@@ -6,7 +6,7 @@ import json
 from typing import Any
 
 from .models import Spot
-from .readers import CannotRead, Found, Names, Read, Said
+from .readers import CannotRead, Found, Names, Read, columns_said
 
 
 class RowsReader:
@@ -25,10 +25,6 @@ class RowsReader:
             if key in seen:
                 raise CannotRead(f"two rows have the key {key}: {', '.join(self.key)} doesn't tell them apart")
             seen.add(key)
-            told = {k: v for k, v in row.items() if v is not None and v != ""}
-            whole = [Said(str(row[c]).strip()) for c in self.columns if row[c] not in (None, "")]
-            free = [s for k, v in told.items() if k not in self.columns and isinstance(v, str) for s in names.said(v)]
-            said = list({s.text: s for s in [*whole, *free]}.values())
-            text = "; ".join(f"{k.replace('_', ' ')}: {v}" for k, v in told.items())
+            text, said = columns_said(row, self.columns, names)
             facts.append(Found("row", text, Spot(row=key), said, row))
         return Read(facts)

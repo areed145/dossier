@@ -1,4 +1,5 @@
-"""What Dossier asks Lattice, and the two things it tells it: what a person said a name means, and a connection they accepted."""
+"""What Dossier asks Lattice, and what it tells it: what a person said a name means, a connection they
+accepted, and the shape that a map has of a thing."""
 
 from __future__ import annotations
 
@@ -93,6 +94,20 @@ class Lattice:
             await self._call("DELETE", f"/api/ns/{ns}/decisions/{decision}")
         except LatticeRefused:  # somebody took it back in Lattice already
             return
+
+    async def shapes(self, ns: str, records: list[dict[str, Any]]) -> None:
+        """Send the shapes of things, each in Dossier's own record of a name. No record stands alone: it has the identifier that
+        Lattice knows the thing by, or a person joined it."""
+        for i in range(0, len(records), 500):
+            body = {"source": self.link.source, "records": records[i : i + 500]}
+            await self._call("POST", f"/api/ns/{ns}/records", json=body)
+
+    async def shape_no_more(self, ns: str, key: str, joined: bool) -> None:
+        """Take a shape back. The record stays when a person joined it, for the name still means that thing."""
+        if joined:
+            await self.shapes(ns, [{"key": key}])
+        else:
+            await self._forget(ns, key)
 
     async def _forget(self, ns: str, key: str) -> None:
         try:

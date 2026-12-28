@@ -114,5 +114,5 @@ def test_a_name_stands_on_its_own():
 def test_a_reader_needs_a_type_that_is_there():
     with pytest.raises(ValueError, match="needs a type"):
         build_reader({})
-    with pytest.raises(LookupError, match="installed: drawing, rows, text"):
+    with pytest.raises(LookupError, match="installed: drawing, map, rows, text"):
         build_reader({"type": "guess"})

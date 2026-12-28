@@ -4,6 +4,8 @@
   one will find lines that don't quite meet and symbols not seen before.
 - **No scans.** A page that is a picture is reported and not read.
 - **No Word, Excel or DWG files.** Export them as PDF, or add a reader.
+- **Maps are GeoJSON and zipped shapefiles only.** No KML, GeoPackage or file geodatabase. A shape is a point, a line or an area:
+  no collections of them, and no heights. The web page lists a map's features and draws none.
 - **Search is by words,** with every word needed. No ranking, and no search by meaning.
 - **One token for everything.** Whoever has it can read every project and can settle names as anyone. Don't put documents in it
   that some of its users mustn't see.

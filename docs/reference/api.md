@@ -22,6 +22,8 @@ Every route here needs `Authorization: Bearer <token>` when the node has one. Li
 | `POST /api/versions/{version_id}/decide` | `{let_through, by}` | Let a held version through, or refuse it. |
 | `GET /api/facts` |  | What documents say. Each with its place in the document, and the things it names. Query: `q`, `entity`, `document`, `version`, `kind`, `type`, `project`, `site`, `limit`, `offset`. |
 | `GET /api/facts/{fact_id}` |  | One fact. |
+| `GET /api/layers` |  | The map files, each as a layer to draw: `id`, `site`, `name`, `type`, `source`, `version`, `features` (how many), `bounds` (west, south, east, north) and `gone`. Query: `project`. |
+| `GET /api/layers/{layer_id}` |  | One layer, as a GeoJSON FeatureCollection in longitude and latitude (WGS 84). Each feature's `properties` are its file's, with `fact_id`, `cite`, `names` (each `text` and `entity`) and, when it is a thing that Lattice has, `entity`. |
 | `GET /api/names` |  | Names in documents, and which thing each is. `state=waiting` has those that need a person. Query: `state`, `document`, `project`, `limit`, `offset`. |
 | `POST /api/names/{name_id}/decide` | `{entity, by, why}` | Say which thing a name is. |
 | `GET /api/connections` |  | What drawings join, and whether Lattice has it. Query: `state`, `document`, `project`, `limit`, `offset`. |

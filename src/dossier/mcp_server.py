@@ -27,9 +27,8 @@ def build_server(svc: DossierService) -> Any:
         out = []
         for f in rows:
             names = [{"text": n.text, "entity": n.entity, "sure": n.state == "matched"} for n in f.names]
-            out.append(
-                {"id": f.id, "site": f.site, "kind": f.kind, "text": f.text, "data": f.data, "cite": f.cite, "names": names}
-            )
+            data = {k: v for k, v in f.data.items() if k != "geometry"}  # hundreds of numbers that tell an agent nothing
+            out.append({"id": f.id, "site": f.site, "kind": f.kind, "text": f.text, "data": data, "cite": f.cite, "names": names})
         return out
 
     @mcp.tool(annotations=READS)
