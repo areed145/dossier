@@ -1,8 +1,8 @@
-"""The ``text`` reader: a procedure or a manual, as its sections. Markdown, plain text, Word, and a PDF that has its
-text in it.
+"""The ``text`` reader: a procedure or a manual, as its sections. Markdown, plain text, Word, PDF, and pictures
+of pages.
 
-Each section is one fact, a ``passage``, with its heading and its page, or its line in a text file. A page that is a picture is
-said to be one, and not guessed at.
+Each section is one fact, a ``passage``, with its heading and its page, or its line in a text file. What was
+read from a picture says so.
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from typing import Any
 
 import pdfplumber
 
+from . import scan
 from .models import Spot
 from .office import opened
 from .readers import CannotRead, Found, Names, Read
@@ -23,7 +24,8 @@ from .word import read_word
 
 MARKDOWN = re.compile(r"^#{1,6}\s+(.*?)\s*#*$")
 NUMBERED = re.compile(r"^\d+(?:\.\d+)*\.?\s+[A-Z][^\n]{0,80}$")
-SCAN = "page {} is a picture with no text in it: reading it needs a model"
+BESIDE = "page {} is a picture with text behind it, which another program recognized: look at the page before you rely on it"
+UNDOTTED = re.compile(r"\d+(?:\.\d+)*\s*[A-Z][^\n]{0,80}")
 
 
 @dataclass
@@ -33,6 +35,9 @@ class _Section:
     line: int | None = None
     lines: list[str] = field(default_factory=list)
     box: tuple[float, float, float, float] | None = None
+    scan: bool = False
+    sure: float = 1.0
+    rows: list[Found] = field(default_factory=list)  # of the tables below its text
 
     def add(self, text: str, page: int | None = None, box: tuple[float, float, float, float] | None = None) -> None:
         self.lines.append(text)
@@ -42,7 +47,9 @@ class _Section:
 
 
 class TextReader:
-    version = "1"
+    @property
+    def version(self) -> str:
+        return "2, with scans" if scan.can_read() else "2"  # so that scans are read once the extra is there
 
     def read(self, content: bytes, media: str, names: Names) -> Read:
         if opened(content):
@@ -50,7 +57,9 @@ class TextReader:
         problems: list[str] = []
         pages = 0
         if media == "application/pdf":
-            sections, pages, problems = _pdf(content)
+            sections, pages, problems = _pdf(content, names)
+        elif media.startswith("image/"):
+            sections, pages, problems = _pictures(content, names)
         elif media == "text/csv":
             raise CannotRead("it is a table: the rows reader takes CSV")
         elif media.startswith("text/"):
@@ -59,14 +68,14 @@ class TextReader:
             except UnicodeDecodeError as e:
                 raise CannotRead("the file isn't text in UTF-8") from e
         else:
-            raise CannotRead(f"the text reader takes Markdown, plain text, Word and PDF, not {media}")
+            raise CannotRead(f"the text reader takes Markdown, plain text, Word, PDF and pictures, not {media}")
         facts = []
         for s in sections:
             body = "\n".join(s.lines).strip()
-            if not body:
-                continue
-            spot = Spot(page=s.page, line=s.line, heading=s.heading or None, box=s.box)
-            facts.append(Found("passage", body, spot, names.said(f"{s.heading}\n{body}"), {"heading": s.heading}))
+            if body:
+                spot = Spot(page=s.page, line=s.line, heading=s.heading or None, box=s.box, scan=s.scan)
+                facts.append(Found("passage", body, spot, names.said(f"{s.heading}\n{body}"), {"heading": s.heading}, s.sure))
+            facts += s.rows
         return Read(facts, pages, problems)
 
 
@@ -100,18 +109,89 @@ def _plain(text: str, markdown: bool) -> list[_Section]:
     return out
 
 
-def _pdf(content: bytes) -> tuple[list[_Section], int, list[str]]:
+def _pictures(content: bytes, names: Names) -> tuple[list[_Section], int, list[str]]:
+    pages = scan.pictures(content)
+    if not scan.can_read():
+        raise CannotRead(scan.MISSING.format(1))
+    out, problems = [_Section("", page=1, scan=True)], []
+    lines = {n: scan.parts(scan.rows(im), names.whole) for n, im in enumerate(pages, 1)}
+    for n in lines:
+        problems += _scanned(lines, n, out, names)
+    return out, len(pages), problems
+
+
+def _scanned(lines: dict[int, list[Any]], page: int, out: list[_Section], names: Names) -> list[str]:
+    """Put a recognized page's lines into sections, going on from the page before. Returns what to say about it."""
+    size = median([p.tall for x in lines[page] if isinstance(x, list) for p in x] or [0.0])
+    if not out[-1].scan:
+        out.append(_Section("", page=page, scan=True))
+    for n, x in enumerate(lines[page]):
+        if isinstance(x, scan.Table):
+            out[-1].rows += scan.table_facts(x, page, out[-1].heading, names)
+            continue
+        text, box = _text(x), scan.around(x)
+        edge = not 0.12 < x[0].down < 0.88
+        if edge and len(lines) > 1 and all(any(_like(text, o) for o in others) for others in lines.values()):
+            continue  # the same line on every page is a header or a footer
+        if len(x) == 1 and _stands_out(lines[page], n, text, size):
+            out.append(_Section(text, page=page, box=box, scan=True, sure=x[0].sure))
+            continue
+        if out[-1].box is None:
+            out[-1].page, out[-1].box = page, box
+        out[-1].sure = min(out[-1].sure, *(p.sure for p in x))
+        out[-1].add(text, page, box)
+    return scan.told(lines[page], page)
+
+
+def _stands_out(lines: list[Any], n: int, text: str, size: float) -> bool:
+    """Whether a recognized line is a heading: larger, numbered, or with more room above it than below."""
+    if len(text) > 80 or text[-1:] in ".;:," or not (text[0].isupper() or text[0].isdigit()):
+        return False
+    if lines[n][0].tall > size * 1.2 or UNDOTTED.fullmatch(text):
+        return True
+    if not 0 < n < len(lines) - 1:
+        return False
+    above, below = (x.rows[-1][0] or x.head if isinstance(x, scan.Table) else x for x in (lines[n - 1], lines[n + 1]))
+    if isinstance(lines[n + 1], scan.Table):
+        below = lines[n + 1].head
+    here = lines[n][0]
+    before, after = here.down - above[0].down, below[0].down - here.down
+    return bool(before > 1.5 * after and before > 1.8 * here.tall and re.match(r"[A-Z]", text))
+
+
+def _text(line: list[scan.Piece]) -> str:
+    return " ".join(p.text for p in line)
+
+
+def _like(text: str, other: Any) -> bool:
+    return isinstance(other, list) and re.sub(r"\d+", "#", _text(other)) == re.sub(r"\d+", "#", text)
+
+
+def _pdf(content: bytes, names: Names) -> tuple[list[_Section], int, list[str]]:
     try:
         pdf = pdfplumber.open(io.BytesIO(content))
     except Exception as e:  # pdfminer raises many kinds for a file that is broken
         raise CannotRead(f"the file doesn't open as a PDF ({type(e).__name__})") from e
     with pdf:
         pages: list[tuple[Any, list[dict[str, Any]]]] = [(p, p.extract_text_lines(return_chars=True)) for p in pdf.pages]
-        problems = [SCAN.format(p.page_number) for p, lines in pages if not lines and p.images]
+        problems, scans, coarse = [], {}, {}
+        for p, lines in pages:
+            if lines or not p.images:
+                problems += [BESIDE.format(p.page_number)] if lines and scan.is_picture(p) else []
+            elif not scan.can_read():
+                problems.append(scan.MISSING.format(p.page_number))
+            else:
+                picture, coarse[p.page_number] = scan.of_page(p)
+                scans[p.page_number] = scan.parts(scan.rows(picture), names.whole)
         size = median([c["size"] for _, lines in pages for ln in lines for c in ln["chars"]] or [0])
         margins = Counter((round(ln["top"]), re.sub(r"\d+", "#", ln["text"])) for _, lines in pages for ln in lines)
         out: list[_Section] = [_Section("", page=1)]
         for page, lines in pages:
+            if page.page_number in scans:
+                rough = coarse[page.page_number]
+                problems += [*_scanned(scans, page.page_number, out, names), *([rough] if rough else [])]
+            elif lines and scan.is_picture(page) != out[-1].scan:
+                out.append(_Section("", page=page.page_number, scan=not out[-1].scan))
             for ln in lines:
                 if len(pages) > 1 and margins[round(ln["top"]), re.sub(r"\d+", "#", ln["text"])] == len(pages):
                     continue  # the same line on every page is a header or a footer
@@ -123,7 +203,7 @@ def _pdf(content: bytes) -> tuple[list[_Section], int, list[str]]:
                 larger = letters > size * 1.12
                 bold = all("bold" in c["fontname"].lower() for c in ln["chars"] if c["text"].strip())
                 if larger or (bold and NUMBERED.match(text)):
-                    out.append(_Section(text, page=page.page_number, box=box))
+                    out.append(_Section(text, page=page.page_number, box=box, scan=out[-1].scan))
                 else:
                     if out[-1].box is None:
                         out[-1].page, out[-1].box = page.page_number, box

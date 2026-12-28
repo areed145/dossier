@@ -125,11 +125,12 @@ class Spot(Model):
     line: int | None = None
     row: str | None = None
     feature: str | None = Field(None, description="A feature of a map file, by its label or its number")
+    scan: bool = Field(False, description="Read from a picture, so a letter can be wrong")
 
     def said(self) -> str:
         parts = [f"page {self.page}" if self.page else "", f"“{self.heading}”" if self.heading else ""]
         parts += [f"line {self.line}" if self.line else "", f"row {self.row}" if self.row else ""]
-        parts += [f"feature {self.feature}" if self.feature else ""]
+        parts += [f"feature {self.feature}" if self.feature else "", "read from a picture" if self.scan else ""]
         return ", ".join(p for p in parts if p)
 
 

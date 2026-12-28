@@ -11,14 +11,15 @@ says that its strainer was blocked in September. Dossier reads such sources, cop
 and keeps for each fact the place to look it up: the page and the box on it, the heading and the line, or the row.
 
 - **Sources:** folders of drawings and documents, and tables of SQLite and Postgres databases. Dossier only reads them.
-- **Readers:** drawings (what is joined to what, tables, notes), text (sections of a PDF, a Word file or Markdown), maps
+- **Readers:** drawings (what is joined to what, tables, notes), text (sections of a PDF, a scan, a Word file or Markdown), maps
   (GeoJSON and shapefiles) and rows (Excel, CSV and database tables).
 - **Names:** Lattice says which thing a name in a document is. Where it can't be sure, a person does, once.
 - **Versions:** a changed document is a new version, and what it no longer says is no longer found. One that suddenly says
   far less waits for a person.
 - **An HTTP API, a read-only MCP server for agents, a web page and a command line.**
 
-No model is used. A page that is only a picture is reported as one, and not guessed at.
+No language model is used, and nothing is sent anywhere. The text on a scanned page is recognized on the same computer, and each fact
+from it says that it was read from a picture.
 
 ## The guiding principle
 

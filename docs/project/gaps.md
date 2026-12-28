@@ -2,7 +2,8 @@
 
 - **Tried on made-up documents only.** The drawings were made for the exercises, by a program whose output is tidy. A real
   one will find lines that don't quite meet and symbols not seen before.
-- **No scans.** A page that is a picture is reported and not read.
+- **Scans have no connections.** Their text is recognized, with a letter wrong now and then, and the lines on a scanned drawing aren't
+  followed. Not tried on a real scan, on handwriting or on stamps.
 - **No DWG files, and no Word or Excel files from before 2007.** Save them as PDF, `.docx` or `.xlsx`, or add a reader.
 - **Word files show no page,** because a Word file doesn't say where its pages break. Headers, footers, footnotes, comments and
   pictures in them aren't read.

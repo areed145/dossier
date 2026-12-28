@@ -159,7 +159,7 @@ async function one(id, shown) {
   for (const p of [d.problem, ...(v?.problems || [])].filter(Boolean)) h += `<p class="warn">${esc(p)}</p>`;
   for (const x of d.versions.filter(x => x.state === "held")) h += `<div class="act"><button class="do" data-version="${x.id}" data-yes="1">Let version ${x.number} through</button><button class="do" data-version="${x.id}" data-yes="">Refuse it</button></div>`;
   const page = f => f.names[0]?.state === "waiting" ? "waiting" : f.names[0]?.state === "matched" ? "" : "unknown";
-  if (v?.media === "application/pdf") { h += `<div class="pages">`; for (let n = 1; n <= v.pages; n++) h += `<div class="sheet"><img alt="Page ${n}" data-page="${v.id}/pages/${n}">` +
+  if (v?.media === "application/pdf" || v?.media.startsWith("image/")) { h += `<div class="pages">`; for (let n = 1; n <= v.pages; n++) h += `<div class="sheet"><img alt="Page ${n}" data-page="${v.id}/pages/${n}">` +
     facts.items.filter(f => f.spot.page === n && f.spot.box && (f.id === shown || f.kind === "tag")).map(f => { const [a, b, c, e] = f.spot.box.map(x => x * 100);
       return `<a class="${page(f)} ${f.id === shown ? "shown" : ""}" href="#doc/${id}/${f.id}" title="${esc(f.text)}" style="left:${a - .3}%;top:${b - .4}%;width:${c - a + .6}%;height:${e - b + .8}%"></a>`; }).join("") + "</div>";
     h += "</div>"; if (facts.items.some(f => f.kind === "tag")) h += `<p class="muted"><i class="key"></i>in Lattice &nbsp; <i class="key" style="border-color:#b45309"></i>to settle &nbsp; <i class="key" style="border-color:#6f6a65"></i>not in Lattice</p>`; }
