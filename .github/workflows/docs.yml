@@ -9,8 +9,9 @@ on:
 permissions:
   contents: write
 
+# One group for each branch: a push to another branch is skipped below, and must not cancel a publish that is running.
 concurrency:
-  group: docs-pages
+  group: docs-pages-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
