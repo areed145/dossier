@@ -13,3 +13,4 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
   `GET /api/layers` for Conn to draw (areed145/relay#586).
 - Connections on drawings, compared with Lattice's relations and added there when a person accepts them.
 - The HTTP API, a read-only MCP server, events on Relay as `records.<site>.*`, a command line and a demo.
+- A logo in the family of the other pieces, drawn by `branding/make_logo.py`.
