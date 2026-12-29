@@ -134,9 +134,10 @@ class DossierService:
         if other := others.get(setup.namespace):
             raise ValueError(f"{site} and {other} share the namespace {setup.namespace}, and only one of them is an exercise")
         had = old.get(site)
-        if had and had.namespace != setup.namespace:
+        where = had.namespace if had else self._stored(site).get("namespace")
+        if where and where != setup.namespace:
             raise ValueError(
-                f"{site} is in the namespace {had.namespace}, where Lattice has what its documents say: take the site down first"
+                f"{site} is in the namespace {where}, where Lattice has what its documents say: take the site down first"
             )
         changed = had is None or had.stored() != setup.stored()
         warnings = [] if self.cfg.lattice.url else ["this node has no lattice.url, so every name waits"]
@@ -153,14 +154,19 @@ class DossierService:
 
     def take_down(self, site: str, by: str) -> dict[str, Any]:
         """Stop reading for a site. What was read is kept, as documents that are gone, and Lattice's copies are taken back."""
-        setup = self._setup(site)
+        if not (stored := self._stored(site)):
+            raise LookupError(f"no setup for {site}")
         with self.db.transaction():
             self._gone(self.store.documents([site]))
             self.store.remove_setup(site)
-            self._event("site.taken_down", site, site, {}, actor=by, namespace=setup.namespace)
+            self._event("site.taken_down", site, site, {}, actor=by, namespace=stored["namespace"])
         self._look_anew(site)
         self._wake.set()
-        return {"site": site, "setup": setup.stored()}
+        return {"site": site, "setup": stored}
+
+    def _stored(self, site: str) -> dict[str, Any]:
+        """The site's setup as it was sent, also one that this release no longer takes."""
+        return next((r["setup"] for r in self.store.setup_rows() if r["site"] == site), {})
 
     def _look_anew(self, site: str) -> None:
         self.missing = {k: m for k, m in self.missing.items() if k[0] != site}
@@ -169,8 +175,13 @@ class DossierService:
     def _sweep(self, site: str | None = None) -> None:
         """What is from a source that no setup has is gone."""
         with self.db.transaction():
+            unfit = self.store.unfit()
             asked = {(name, x.name) for name, s in self.store.setups().items() for x in s.sources}
-            self._gone(d for d in self.store.documents([site] if site else None) if (d.site, d.source) not in asked)
+            self._gone(
+                d
+                for d in self.store.documents([site] if site else None)
+                if d.site not in unfit and (d.site, d.source) not in asked
+            )
 
     def _setup(self, site: str) -> Setup:
         if site not in (all_ := self.store.setups()):
@@ -245,9 +256,10 @@ class DossierService:
                 if asked := self.store.setups().get(name):
                     away |= await self._settle(name, lambda name=name, asked=asked: self._match(name, asked))  # type: ignore[misc]
             await asyncio.to_thread(self._sweep)
-            setups = self.store.setups()
+            setups, unfit = self.store.setups(), self.store.unfit()
+            away |= {f"{k}/setup": f"this release doesn't take the site's setup: {why}" for k, why in unfit.items()}
             for name in self.store.told_sites():
-                if name not in setups and site in (None, name):
+                if name not in setups and name not in unfit and site in (None, name):
                     away |= await self._settle(name, lambda name=name: self._tell(name, None))  # type: ignore[misc]
             self._read_apart.rest()
             self._show_apart.rest()
@@ -309,7 +321,8 @@ class DossierService:
             lost = [d for d in lost if d not in missed]
         with self.db.transaction():
             self._gone(lost)
-        if why is None:  # else it is looked at again the next time, whatever its `every`
+        asked = self.store.setups().get(site)
+        if why is None and asked and rule in asked.sources:  # else it is looked at again the next time, whatever its `every`
             self._looked[site, rule.name] = time.monotonic()
         return n, why
 
@@ -317,7 +330,8 @@ class DossierService:
         for doc in docs:
             if not doc.gone:
                 self.store.change_document(doc.id, gone=True)
-                self._event("document.gone", doc.id, doc.site, _about(doc), actor=by)
+                if ns := self._stored(doc.site).get("namespace"):  # else its site was taken down, which was told
+                    self._event("document.gone", doc.id, doc.site, _about(doc), actor=by, namespace=ns)
 
     async def let_go(self, site: str, source: str, by: str) -> Missing:
         """A person says that the documents which a source no longer has are gone, and not just out of reach."""
@@ -335,6 +349,8 @@ class DossierService:
         doc = self.store.find(site, rule.name, item.key)
         if doc is None:
             with self.db.transaction():
+                if site not in self.store.setups():  # taken down while this looked
+                    return 0
                 doc = self.store.add_document(site, rule.name, item)
         elif (had_gone := doc.gone) or (doc.title, doc.type) != (item.title, item.type):
             with self.db.transaction():

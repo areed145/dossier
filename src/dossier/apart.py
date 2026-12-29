@@ -115,7 +115,8 @@ class Apart:
         """End it for good, whatever it is at."""
         self._stopped = True
         if (process := self._process) is not None:
-            process.kill()
+            with contextlib.suppress(AttributeError):  # it is only starting, and is ended once it has
+                process.kill()
 
     def _start(self) -> None:
         self._end()

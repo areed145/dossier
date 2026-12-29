@@ -461,3 +461,64 @@ def test_where_a_fact_is_has_no_half_characters():
     read = Read([Found("feature", "x", Spot(feature="a\ud800"))])
     clean(read)
     assert read.facts[0].spot.feature == "a?"
+
+
+async def test_a_site_taken_down_during_its_first_look(svc, monkeypatch):
+    real, done = svc._item, []
+
+    def slow(site, *a):
+        if len(done) == 1:
+            svc.take_down("northfield", "Sam")
+        done.append(1)
+        return real(site, *a)
+
+    monkeypatch.setattr(svc, "_item", slow)
+    await svc.look()
+    assert all(d.gone for d in svc.store.documents())
+    svc.db.execute("UPDATE dossier_documents SET gone = 0")  # as an older release left them
+    assert not (await svc.look())["away"] and all(d.gone for d in svc.store.documents())
+
+
+async def test_a_setup_that_this_release_does_not_take_stops_only_its_site(svc):
+    good = svc.store.setups()["northfield"]
+    svc.set_up("harbor", good, "Sam")
+    await svc.look()
+    svc.db.execute("UPDATE dossier_setups SET body = REPLACE(body, 'procedures/', './') WHERE site = 'northfield'")
+    got = await svc.look()
+    assert "leave it out" in got["away"]["northfield/setup"] and list(svc.store.setups()) == ["harbor"]
+    assert not any(d.gone for d in svc.store.documents())
+    moved = Setup.model_validate(good.stored() | {"namespace": "elsewhere"})
+    with pytest.raises(ValueError, match="take the site down first"):
+        svc.set_up("northfield", moved, "Sam")
+    svc.set_up("northfield", good, "Sam")
+    assert not (await svc.look())["away"]
+    svc.db.execute("UPDATE dossier_setups SET body = REPLACE(body, 'procedures/', './') WHERE site = 'northfield'")
+    svc.take_down("northfield", "Sam")
+    assert not (await svc.look())["away"]
+
+
+async def test_a_rule_changed_while_its_source_is_read_is_looked_at_again(svc, monkeypatch):
+    change(svc, cmms={"every": "1d"})
+    real, done = svc._item, []
+
+    def slow(site, setup, rule, item):
+        if rule.name == "cmms" and not done:
+            done.append(1)
+            change(svc, cmms={"every": "2d"})
+        return real(site, setup, rule, item)
+
+    monkeypatch.setattr(svc, "_item", slow)
+    await svc.look(due=True)
+    assert done and ("northfield", "cmms") not in svc._looked
+    await svc.look(due=True)
+    assert ("northfield", "cmms") in svc._looked
+
+
+def test_a_link_that_a_rule_names_is_followed(svc, tmp_path):
+    root = tmp_path / "documents"
+    (root / "v2/deep").mkdir(parents=True)
+    (root / "v2/deep/a.md").write_text("# X\nW-101\n")
+    (root / "cur").symlink_to(root / "v2")
+    rule = svc.store.setups()["northfield"].sources[0].model_copy(deep=True)
+    rule.documents = [DocumentRule(match="cur/**/*.md", type="x", reader={"type": "text"})]
+    assert [i.key for i in build_source(rule, svc.cfg).items()] == ["cur/deep/a.md"]

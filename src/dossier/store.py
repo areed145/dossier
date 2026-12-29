@@ -7,6 +7,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+from pydantic import ValidationError
 from relay import new_id
 
 from .db import Database, dumps, iso, loads, now
@@ -33,9 +34,21 @@ class Store:
 
     # -- setups ------------------------------------------------------------------------------------------------------
     def setups(self) -> dict[str, Setup]:
-        return {
-            r["site"]: Setup.model_validate(loads(r["body"])) for r in self.db.query("SELECT * FROM dossier_setups ORDER BY seq")
-        }
+        """Without those that this release no longer takes, which ``unfit`` has."""
+        return self._setups()[0]
+
+    def unfit(self) -> dict[str, str]:
+        """Setups that an older release took, and why this one doesn't."""
+        return self._setups()[1]
+
+    def _setups(self) -> tuple[dict[str, Setup], dict[str, str]]:
+        fit, unfit = {}, {}
+        for r in self.setup_rows():
+            try:
+                fit[r["site"]] = Setup.model_validate(r["setup"])
+            except ValidationError as e:
+                unfit[r["site"]] = "; ".join(x["msg"].removeprefix("Value error, ") for x in e.errors())
+        return fit, unfit
 
     def setup_rows(self) -> list[dict[str, Any]]:
         rows = self.db.query("SELECT site, body, at, by FROM dossier_setups ORDER BY seq")

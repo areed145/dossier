@@ -69,7 +69,8 @@ class Folder:
             raise ValueError(f"source {rule.name!r} is a folder, and says nothing about which documents")
         self.root, self.rules, self.largest = Path(cfg.folders[rule.at]), rule.documents, cfg.largest
         self.fit = [glob(r.match) for r in rule.documents]
-        self.deep = [_folders(r.match) for r in rule.documents]
+        self.ways = [_folders(r.match) for r in rule.documents]
+        self.deep = any(deep for _, deep in self.ways)
 
     def items(self) -> Iterator[Item]:
         if not self.root.is_dir():
@@ -97,15 +98,14 @@ class Folder:
         for e in entries:
             key = below + e.name.encode("utf-8", "backslashreplace").decode()  # a name can have bytes that are no text
             try:
-                ways = [d for d in self.deep if d is None or d.fullmatch(key)]
-                if e.is_symlink():
-                    ways = [d for d in ways if d is not None]  # `**` follows no links, or it could go round for ever
+                named = any(way.fullmatch(key) for way, _ in self.ways)
+                if link := e.is_symlink():
                     to = Path(e.path).resolve()
                     if not to.is_relative_to(root) or folder.resolve().is_relative_to(to):
                         continue
                 if e.is_file():
                     yield Path(e.path), key
-                elif e.is_dir() and ways:
+                elif e.is_dir() and (named or (self.deep and not link)):  # `**` follows no links, or it could go round
                     yield from self._files(Path(e.path), key + "/", root)
             except (OSError, RuntimeError):  # a link in a circle, or a name that went as this looked
                 continue
@@ -125,15 +125,14 @@ class Folder:
         return item
 
 
-def _folders(match: str) -> re.Pattern[str] | None:
-    """The folders on the way to what a rule fits, or None when it could be in any."""
-    parts = match.split("/")[:-1]
-    if "**" in match.split("/"):
-        return None
+def _folders(match: str) -> tuple[re.Pattern[str], bool]:
+    """The folders that a rule names on the way to its files, and whether they can be in any below those."""
+    parts = match.split("/")
+    named = parts[: parts.index("**")] if "**" in parts else parts[:-1]
     way = ""
-    for p in reversed(parts):
+    for p in reversed(named):
         way = f"{glob(p).pattern}(?:/{way})?" if way else glob(p).pattern
-    return re.compile(way or r"(?!)")
+    return re.compile(way or r"(?!)"), "**" in parts
 
 
 def _quoted(name: str) -> str:
