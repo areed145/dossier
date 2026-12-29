@@ -21,6 +21,8 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - The limits that a document gives for a reading, such as a trip setting on a drawing, at `GET /api/limits` and in the MCP tool `list_limits`, for Sigint to
   show beside its own (areed145/relay#591).
 - Connections on drawings, compared with Lattice's relations and added there when a person accepts them.
+- `deploy/` runs Dossier beside the other pieces, as a Compose project of its own with a limit on memory. The image's extras are a build argument,
+  `EXTRAS`: without `scan` it is 400 MB smaller.
 - The HTTP API, a read-only MCP server, events on Relay as `records.<site>.*`, a command line and a demo.
 - Files are read, and pages drawn, in a process of their own with a limit on memory and time (`memory_mb`, `seconds`). A file that takes too much is one that
   can't be read, and no longer ends Dossier.

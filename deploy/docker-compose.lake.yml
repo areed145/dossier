@@ -1,0 +1,31 @@
+# Dossier on the lake NUC, beside the other pieces and a Compose project of its own, so that starting or removing it touches none of them.
+#   cp lake.env.example lake.env      # fill in the tokens
+#   docker compose -f deploy/docker-compose.lake.yml --env-file deploy/lake.env up -d --no-build
+# What to put in lake.env, and what to check, is in docs/how-to/run-beside-the-others.md.
+name: dossier
+services:
+  dossier:
+    image: opsos-dossier:latest
+    build: {context: .., args: {EXTRAS: "${EXTRAS:-mcp}"}}   # mcp,scan reads scans too, for 400 MB more disk and MEMORY=4g
+    environment:                             # without a token only this container could reach it, so Compose stops here
+      DOSSIER_TOKEN: ${DOSSIER_TOKEN:?set it in lake.env and pass --env-file}
+      LATTICE_TOKEN: ${LATTICE_TOKEN:?set it in lake.env and pass --env-file}
+    ports: ["8106:8106"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes:
+      - ./dossier.lake.yaml:/etc/dossier/dossier.yaml:ro
+      - "${DOCUMENTS:?the folder with the sites' documents}:/documents:ro"
+      - dossier-data:/var/lib/dossier
+    mem_limit: ${MEMORY:-1g}                 # the rest of the pieces share 4 GB with it. Past this, a file isn't read
+    memswap_limit: ${MEMORY:-1g}
+    cpus: 1
+    pids_limit: 200
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    init: true
+    logging: {options: {max-size: 10m, max-file: "3"}}
+    restart: unless-stopped
+volumes:
+  dossier-data:

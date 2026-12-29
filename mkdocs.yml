@@ -73,6 +73,7 @@ nav:
       - tutorials/index.md
   - How-to guides:
       - how-to/index.md
+      - Run it beside the others: how-to/run-beside-the-others.md
       - Set a site up: how-to/set-a-site-up.md
       - Settle what is open: how-to/settle-what-is-open.md
       - Add a reader or a source: how-to/add-a-reader.md
