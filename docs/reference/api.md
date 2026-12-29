@@ -12,8 +12,10 @@ Every route here needs `Authorization: Bearer <token>` when the node has one. Li
 | `GET /api/setups` |  | What each site has Dossier read. |
 | `GET /api/setups/{site}` |  | What one site has Dossier read. |
 | `PUT /api/setups/{site}` | A site's [setup](configuration.md#a-sites-setup) | Set a site up. In place of what the site had. The same setup again changes nothing; `dry_run` only checks it. Query: `by`, `dry_run`. |
-| `DELETE /api/setups/{site}` |  | Stop reading for a site. What was read is kept. Query: `by`. |
+| `DELETE /api/setups/{site}` |  | Stop reading for a site. What was read is kept, as documents that are gone, and Lattice's copies are taken back. Query: `by`. |
 | `POST /api/look` |  | Look at the sources now. Query: `site`. |
+| `GET /api/missing` |  | Sources that lost more than half of their documents at once: `site`, `source`, `documents` and `had`, how many it had. Query: `project`. |
+| `POST /api/missing/{site}/{source}/decide` | `{by}` | Say that those are gone, and not just out of reach. |
 | `GET /api/documents` |  | Every document and table. Query: `q`, `type`, `project`, `limit`, `offset`. |
 | `GET /api/documents/{document_id}` |  | One document with its versions. |
 | `GET /api/documents/{document_id}/changes` |  | What the newest version says that the last didn't. |
@@ -30,7 +32,8 @@ Every route here needs `Authorization: Bearer <token>` when the node has one. Li
 | `GET /api/connections` |  | What drawings join, and whether Lattice has it. Query: `state`, `document`, `project`, `limit`, `offset`. |
 | `POST /api/connections/{connection_id}/decide` | `{accept, by, relation}` | Accept or refuse a connection. Accepted, it becomes a relation in Lattice. |
 
-Without a token: `GET /healthz`, `GET /readyz`, which also says what can't be reached, and the page at `/web`.
+Without a token: `GET /healthz`, with how many places can't be reached (`away`), `GET /readyz`, and the page at `/web`. Which
+places, and why, is in `GET /api/info`.
 
 ## Errors
 

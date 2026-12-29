@@ -7,6 +7,7 @@ Open the web page, or ask the API with `by` set to your name.
 | A name | Which thing it is, or that it names none | Lattice knows the name from then on |
 | A connection | That it is so, or not | It becomes a relation in Lattice, or is left out |
 | A held version | Let it through, or refuse it | It is the current one, or the one before stays |
+| Most of a source's documents, all missing | That they are gone, or nothing, when a disk is only away | Lattice's copies are taken back, or nothing changes |
 
 ```bash
 curl "http://localhost:8106/api/names?state=waiting"

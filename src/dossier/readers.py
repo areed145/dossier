@@ -6,6 +6,7 @@ that isn't in the document, and it says in ``problems`` what it could not read.
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -45,6 +46,27 @@ class Read:
     facts: list[Found]
     pages: int = 0
     problems: list[str] = field(default_factory=list)
+
+
+def _plain(v: Any) -> Any:
+    """Without what no store or JSON takes: half a character, a zero byte, and numbers that are none."""
+    if isinstance(v, str):
+        return v.replace("\0", "").encode("utf-8", "replace").decode() if not v.isascii() or "\0" in v else v
+    if isinstance(v, float) and not math.isfinite(v):
+        return None
+    if isinstance(v, dict):
+        return {_plain(k): _plain(x) for k, x in v.items()}
+    return [_plain(x) for x in v] if isinstance(v, list | tuple) else v
+
+
+def clean(read: Read) -> None:
+    read.problems = [_plain(p) for p in read.problems]
+    for f in read.facts:
+        f.text, f.data = _plain(f.text), _plain(f.data)
+        f.spot = f.spot.model_copy(update=_plain(f.spot.model_dump(include={"heading", "row", "feature"})))
+        for n in f.names:
+            n.text = _plain(n.text)
+        f.names = [n for n in f.names if n.text]
 
 
 class Names:

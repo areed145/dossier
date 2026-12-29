@@ -19,6 +19,9 @@ def _serve(cfg: Config, a: argparse.Namespace) -> None:
     from .app import create_app
 
     cfg.http.host, cfg.http.port = a.host or cfg.http.host, a.port or cfg.http.port
+    if not cfg.http.token and cfg.http.host not in ("127.0.0.1", "::1", "localhost"):
+        print("dossier: http.token isn't set, so only this computer can reach it", file=sys.stderr)
+        cfg.http.host = "127.0.0.1"
     uvicorn.run(create_app(cfg), host=cfg.http.host, port=cfg.http.port, log_level="info")
 
 

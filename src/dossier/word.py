@@ -44,6 +44,7 @@ class Part:
 
     heading: str
     text: str = ""
+    lines: list[str] = field(default_factory=list)  # its text as it is found
     rows: list[list[str]] = field(default_factory=list)
 
 
@@ -94,16 +95,18 @@ class _Word:
                 if _has_columns(rows):
                     out += [Part(out[-1].heading, rows=rows), Part(out[-1].heading)]
                 else:  # a box around a warning, or a layout
-                    out[-1].text += "".join(" | ".join(dict.fromkeys(c for c in r if c)) + "\n" for r in rows)
+                    out[-1].lines += [" | ".join(dict.fromkeys(c for c in r if c)) for r in rows]
                 continue
             text = self._paragraph(block)
             if text and self._is_heading(block):
                 out.append(Part(" ".join(text.split())))
             else:
-                out[-1].text += f"{text}\n"
+                out[-1].lines.append(text)
             for box in _boxes(block):
-                out[-1].text += "".join(f"{t}\n" for b in _blocks(box) for t in self._cell(b) if t)
-        return [Part(p.heading, p.text.strip(), p.rows) for p in out if p.rows or p.text.strip()]
+                out[-1].lines += [t for b in _blocks(box) for t in self._cell(b) if t]
+        for p in out:
+            p.text = "\n".join(p.lines).strip()
+        return [Part(p.heading, p.text, rows=p.rows) for p in out if p.rows or p.text]
 
     def _paragraph(self, p: Element) -> str:
         text = "".join(_letters(p)).strip()

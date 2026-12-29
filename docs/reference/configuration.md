@@ -12,9 +12,12 @@ One YAML file per node (`--config` or `$DOSSIER_CONFIG`), then `DOSSIER_*` envir
 | `databases` | none | Databases that a setup may name, each with its URL, or `${NAME}` |
 | `every` | `5m` | How often every source is looked at |
 | `keep` | 10 | How many versions of each document to keep |
+| `keep_events` | `30d` | How long an event that was sent to Relay stays in Dossier's outbox |
 | `largest` | 50000000 | A file with more bytes isn't read |
+| `memory_mb` | 3000 | Reading one file may take this much memory. A scan of A4 takes 1400, one of a large drawing up to 2700, and other files a few hundred. `0` reads in Dossier's own process, with no limit |
+| `seconds` | 3600 | Reading one file may take this long. The others wait for it |
 | `lattice` | none | `{url, token, timeout, source}`. Without it every name waits. `source` is `dossier`: what a record source called `cmms` says is `dossier.cmms` in Lattice |
-| `http` | port 8106 | `{host, port, token}` |
+| `http` | port 8106 | `{host, port, token}`. Without a token, only the computer it runs on can reach it, whatever `host` says |
 | `relay` | off | `{enabled, kinds}` |
 | `nats` | `nats://127.0.0.1:4222` | `{servers, creds, user, password, token}` |
 
@@ -33,14 +36,14 @@ Sent whole to `PUT /api/setups/<site>`.
 
 | Key | Means |
 |---|---|
-| `namespace` | The namespace in Lattice with the site's things |
+| `namespace` | The namespace in Lattice with the site's things. To change it, take the site down first, so that Lattice's copies are taken back |
 | `exercise` | The project isn't real. It can't share a namespace with one that is |
 | `names.patterns` | Regular expressions for the names to look for |
 | `names.scheme`, `names.prefix` | The identifier scheme in Lattice, and what identifiers start with that nobody writes down |
 | `names.classes` | Suggest only things of these entity classes |
 | `names.ask_from` | How close a thing must be before a person is asked (0.75) |
-| `sources` | `{name, type, at, documents or tables}`. `type` is `folder` or `database`; `at` is its name in the node's file |
-| `documents` | For a folder: `{match, type, reader, copies, limits}`. The first rule that fits a file has it |
+| `sources` | `{name, type, at, documents or tables, every}`. `type` is `folder` or `database`; `at` is its name in the node's file; `every`, such as `1d`, looks at it less often than the node looks |
+| `documents` | For a folder: `{match, type, reader, copies, limits}`. `match` is `*` within one name, and `**/` for any folders. The first rule that fits a file has it |
 | `tables` | For a database: `{table, type, title, key, columns, names, most, copies, limits}` |
 | `copies` | [What Lattice gets a copy of](../explanation/copies.md), as a list of `{thing or title, where, take, pictures}` |
 | `limits` | [Which values are limits](../explanation/limits.md), as a list of `{thing or title, where, reading or reading_in, low, high, unit}` |

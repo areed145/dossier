@@ -10,24 +10,22 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
-import io
 import logging
+import re
 import time
 from collections import Counter
+from collections.abc import Awaitable, Callable, Iterable
 from pathlib import Path
 from typing import Any
 
-import pdfplumber
-
+from .apart import Apart, Ended, Stopped
 from .bus import Bus, Outbox
 from .config import Config
-from .copies import limits, mark
 from .db import Database, dumps
 from .lattice import Lattice, LatticeAway, LatticeRefused
 from .maps import bounds, together
-from .models import Connection, Document, Fact, Layer, Limit, Name, Plan, Setup, SourceRule, Version
-from .readers import CannotRead, Names, Read, Reader, build_reader
-from .scan import pictures
+from .models import Connection, Document, Fact, Layer, Limit, Missing, Name, Plan, Setup, SourceRule, Version
+from .readers import CannotRead, Read, build_reader
 from .settings import parse_duration
 from .sources import Item, SourceAway, build_source
 from .store import Store, _like
@@ -35,7 +33,12 @@ from .store import Store, _like
 log = logging.getLogger("dossier")
 
 OPEN = ("waiting",)  # what needs a person
+TRIES = 3  # looks at which a file may end the reader before it is taken as one that can't be read
 ASK_AGAIN = 3600.0  # seconds before Lattice is asked again what a name could be that it has nothing by
+
+
+class Again(Exception):
+    """A document wasn't read this time, and is tried again at the next look."""
 
 
 class Conflict(Exception):
@@ -44,20 +47,30 @@ class Conflict(Exception):
 
 def _person(by: str) -> str:
     """Only a person says what a name means or lets something through."""
-    if not by.strip() or by.startswith(("agent:", "service:")):
+    if not by.strip() or re.match(r"\s*(agent|service)\s*:", by, re.IGNORECASE):
         raise PermissionError("a person has to decide this: say who in `by`")
     return by.strip()
+
+
+def _about(doc: Document) -> dict[str, Any]:
+    return {"document_id": doc.id, "title": doc.title, "type": doc.type}
 
 
 class DossierService:
     def __init__(self, cfg: Config, db: Database, bus: Bus, lattice: Lattice | None = None) -> None:
         self.cfg, self.db, self.bus = cfg, db, bus
         self.store = Store(db, Path(cfg.files))
-        self.outbox = Outbox(db, bus, domain="records")
+        self.outbox = Outbox(db, bus, domain="records", keep=parse_duration(cfg.keep_events))
         self.lattice = lattice or Lattice(cfg.lattice)
         self.away: dict[str, str] = {}  # what couldn't be reached on the last look, and why
+        self.missing: dict[tuple[str, str], Missing] = {}  # what a source no longer has, when that is most of it
         self._asked: dict[str, float] = {}
+        self._looked: dict[tuple[str, str], float] = {}
+        self._ended: Counter[tuple[str, str]] = Counter()  # how often reading a document's bytes ended the reader
+        self._read_apart = Apart(cfg.memory_mb, cfg.seconds)
+        self._show_apart = Apart(cfg.memory_mb, min(cfg.seconds, 60))
         self._looking = asyncio.Lock()
+        self._deciding = asyncio.Lock()  # what a person says and what Lattice is told go one after the other
         self._wake = asyncio.Event()
         self._tasks: list[asyncio.Task[None]] = []
 
@@ -75,13 +88,15 @@ class DossierService:
         while True:
             self._wake.clear()
             try:
-                await self.look()
+                await self.look(due=True)
             except Exception:  # one bad look must not end the looking
                 log.exception("looking at the sources failed; trying again in %s", self.cfg.every)
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._wake.wait(), every)
 
     async def stop(self) -> None:
+        self._read_apart.stop()
+        self._show_apart.stop()
         for t in self._tasks:
             t.cancel()
         for t in self._tasks:
@@ -115,27 +130,59 @@ class DossierService:
             except (LookupError, TypeError) as e:  # a plug-in that isn't installed, or an option it doesn't take
                 raise ValueError(f"source {s.name!r}: {e.args[0] if e.args else e}") from e
         old = self.store.setups()
-        others = {s.namespace: name for name, s in old.items() if name != site and s.exercise != setup.exercise}
+        stored = ((r["site"], r["setup"]) for r in self.store.setup_rows())  # also those that this release doesn't take
+        others = {s["namespace"]: name for name, s in stored if name != site and s.get("exercise", False) != setup.exercise}
         if other := others.get(setup.namespace):
             raise ValueError(f"{site} and {other} share the namespace {setup.namespace}, and only one of them is an exercise")
         had = old.get(site)
+        where = had.namespace if had else self._stored(site).get("namespace")
+        if where and where != setup.namespace:
+            raise ValueError(
+                f"{site} is in the namespace {where}, where Lattice has what its documents say: take the site down first"
+            )
         changed = had is None or had.stored() != setup.stored()
         warnings = [] if self.cfg.lattice.url else ["this node has no lattice.url, so every name waits"]
         if changed and not dry_run:
             with self.db.transaction():
                 self.store.put_setup(site, setup, by)
+                self._sweep(site)
                 self._event("site.set_up", site, site, {"holds": setup.holds()}, actor=by, namespace=setup.namespace)
         if not dry_run:
+            if changed:
+                self._look_anew(site)
             self._wake.set()
         return Plan(site=site, changed=changed, names=setup.holds(), warnings=warnings)
 
     def take_down(self, site: str, by: str) -> dict[str, Any]:
-        """Stop reading for a site. What was read is kept."""
-        setup = self._setup(site)
+        """Stop reading for a site. What was read is kept, as documents that are gone, and Lattice's copies are taken back."""
+        if not (stored := self._stored(site)):
+            raise LookupError(f"no setup for {site}")
         with self.db.transaction():
+            self._gone(self.store.documents([site]))
             self.store.remove_setup(site)
-            self._event("site.taken_down", site, site, {}, actor=by, namespace=setup.namespace)
-        return {"site": site, "setup": setup.stored()}
+            self._event("site.taken_down", site, site, {}, actor=by, namespace=stored["namespace"])
+        self._look_anew(site)
+        self._wake.set()
+        return {"site": site, "setup": stored}
+
+    def _stored(self, site: str) -> dict[str, Any]:
+        """The site's setup as it was sent, also one that this release no longer takes."""
+        return next((r["setup"] for r in self.store.setup_rows() if r["site"] == site), {})
+
+    def _look_anew(self, site: str) -> None:
+        self.missing = {k: m for k, m in self.missing.items() if k[0] != site}
+        self._looked = {k: at for k, at in self._looked.items() if k[0] != site}
+
+    def _sweep(self, site: str | None = None) -> None:
+        """What is from a source that no setup has is gone."""
+        with self.db.transaction():
+            unfit = self.store.unfit()
+            asked = {(name, x.name) for name, s in self.store.setups().items() for x in s.sources}
+            self._gone(
+                d
+                for d in self.store.documents([site] if site else None)
+                if d.site not in unfit and (d.site, d.source) not in asked
+            )
 
     def _setup(self, site: str) -> Setup:
         if site not in (all_ := self.store.setups()):
@@ -188,50 +235,130 @@ class DossierService:
         )
 
     # -- looking at the sources --------------------------------------------------------------------------------------
-    async def look(self, site: str | None = None) -> dict[str, Any]:
-        """Look at every source of a site, or of every site, now: read what is new, then ask Lattice about the names."""
+    async def look(self, site: str | None = None, *, due: bool = False) -> dict[str, Any]:
+        """Look at every source of a site, or of every site, now: read what is new, then ask Lattice about the names. With
+        ``due``, only at the sources whose own time has come."""
         async with self._looking:
-            read, away = 0, {}
+            read = 0
+            away: dict[str, str] = {}
             for name, setup in self.store.setups().items():
                 if site not in (None, name):
                     continue
                 for rule in setup.sources:
-                    try:
-                        read += await asyncio.to_thread(self._source, name, setup, rule)
-                    except (SourceAway, ValueError) as e:  # ValueError: a folder that has left the node's file since
-                        away[f"{name}/{rule.name}"] = str(e)
-                        log.warning("%s/%s: %s", name, rule.name, e)
-                try:
-                    await self._match(name, setup)
-                except LatticeAway as e:
-                    away["lattice"] = str(e)
-                    log.warning("names wait: %s", e)
-            if site is None:
-                self.away = away
-            else:
-                self.away |= away
+                    at, asked = f"{name}/{rule.name}", self.store.setups().get(name)
+                    if asked is None or rule.name not in {x.name for x in asked.sources}:  # left out while this looked at others
+                        continue
+                    if due and not self._due(name, rule):
+                        away |= {at: self.away[at]} if at in self.away else {}
+                        continue
+                    n, why = await asyncio.to_thread(self._source, name, setup, rule)
+                    read += n
+                    away |= {at: why} if why else {}
+                if asked := self.store.setups().get(name):
+                    away |= await self._settle(name, lambda name=name, asked=asked: self._match(name, asked))  # type: ignore[misc]
+            await asyncio.to_thread(self._sweep)
+            setups, unfit = self.store.setups(), self.store.unfit()
+            away |= {f"{k}/setup": f"this release doesn't take the site's setup: {why}" for k, why in unfit.items()}
+            for name in self.store.told_sites():
+                if name not in setups and name not in unfit and site in (None, name):
+                    away |= await self._settle(name, lambda name=name: self._tell(name, None))  # type: ignore[misc]
+            self._read_apart.rest()
+            self._show_apart.rest()
+            kept = {} if site is None else {k: v for k, v in self.away.items() if k.split("/")[0] not in (site, "lattice")}
+            self.away = kept | away
             return {"read": read, "away": away}
 
-    def _source(self, site: str, setup: Setup, rule: SourceRule) -> int:
-        """Read what is new in one source. A document it no longer has is marked so, and what it said is kept."""
-        there, n = set(), 0
-        for item in build_source(rule, self.cfg).items():
-            there.add(item.key)
-            n += self._item(site, setup, rule, item)
-        for doc in self.store.documents([site]):
-            if doc.source == rule.name and doc.key not in there and not doc.gone:
-                with self.db.transaction():
-                    self.store.change_document(doc.id, gone=True)
-                    self._event("document.gone", doc.id, site, {"document_id": doc.id, "title": doc.title, "type": doc.type})
-        return n
+    def _due(self, site: str, rule: SourceRule) -> bool:
+        last = self._looked.get((site, rule.name))
+        return rule.every is None or last is None or time.monotonic() - last >= parse_duration(rule.every).total_seconds()
+
+    @staticmethod
+    async def _settle(site: str, ask: Callable[[], Awaitable[None]]) -> dict[str, str]:
+        """Do one site's part with Lattice, and say what kept it from that. The other sites' goes on."""
+        try:
+            await ask()
+        except LatticeAway as e:
+            log.warning("names wait: %s", e)
+            return {"lattice": str(e)}
+        except LatticeRefused as e:
+            log.warning("%s: %s", site, e)
+            return {f"{site}/lattice": str(e)}
+        except Exception as e:
+            log.exception("%s: asking Lattice failed", site)
+            return {f"{site}/lattice": f"asking Lattice failed ({type(e).__name__})"}
+        return {}
+
+    def _source(self, site: str, setup: Setup, rule: SourceRule) -> tuple[int, str | None]:
+        """Read what is new in one source. Gives how many versions were read, and why it couldn't be looked at in full. A document
+        it no longer has is marked so, and what it said is kept."""
+        there, n, why = set(), 0, None
+        self.missing.pop((site, rule.name), None)
+        try:
+            source = build_source(rule, self.cfg)
+            for item in source.items():
+                there.add(item.key)
+                try:
+                    n += self._item(site, setup, rule, item)
+                except Stopped:
+                    raise
+                except Again as e:
+                    why = str(e)
+                except Exception as e:  # this document only
+                    log.exception("%s/%s: %s failed", site, rule.name, item.key)
+                    why = f"{item.title} couldn't be kept ({type(e).__name__})"
+        except Stopped:
+            return n, "Dossier is stopping"
+        except (SourceAway, ValueError, LookupError) as e:  # ValueError: a folder that has left the node's file since
+            log.warning("%s/%s: %s", site, rule.name, e)
+            return n, str(e.args[0] if e.args else e)
+        except Exception as e:  # a source is a plug-in
+            log.exception("%s/%s: the source failed", site, rule.name)
+            return n, f"the source failed ({type(e).__name__})"
+        had = [d for d in self.store.documents([site]) if d.source == rule.name and not d.gone]
+        lost = [d for d in had if d.key not in there]
+        if (missed := [d for d in lost if source.asks_for(d.key)]) and len(missed) * 2 > len(had):  # more like an empty disk
+            why = f"{len(missed)} of {len(had)} documents aren't there: a person has to say that they are gone"
+            self.missing[site, rule.name] = Missing(site=site, source=rule.name, documents=missed, had=len(had))
+            lost = [d for d in lost if d not in missed]
+        with self.db.transaction():
+            self._gone(lost)
+        asked = self.store.setups().get(site)
+        if why is None and asked and rule in asked.sources:  # else it is looked at again the next time, whatever its `every`
+            self._looked[site, rule.name] = time.monotonic()
+        return n, why
+
+    def _gone(self, docs: Iterable[Document], by: str | None = None) -> None:
+        for doc in docs:
+            if not doc.gone:
+                self.store.change_document(doc.id, gone=True)
+                if ns := self._stored(doc.site).get("namespace"):  # else its site was taken down, which was told
+                    self._event("document.gone", doc.id, doc.site, _about(doc), actor=by, namespace=ns)
+
+    async def let_go(self, site: str, source: str, by: str) -> Missing:
+        """A person says that the documents which a source no longer has are gone, and not just out of reach."""
+        by = _person(by)
+        if (missing := self.missing.get((site, source))) is None:
+            raise LookupError(f"nothing of {site}/{source} is missing")
+        with self.db.transaction():
+            self._gone((self.store.document(d.id) for d in missing.documents), by)
+        self.missing.pop((site, source), None)
+        self.away.pop(f"{site}/{source}", None)
+        self._wake.set()  # Lattice's copies are taken back on the next look
+        return missing
 
     def _item(self, site: str, setup: Setup, rule: SourceRule, item: Item) -> int:
         doc = self.store.find(site, rule.name, item.key)
         if doc is None:
             with self.db.transaction():
+                if site not in self.store.setups():  # taken down while this looked
+                    return 0
                 doc = self.store.add_document(site, rule.name, item)
-        elif (doc.title, doc.type, doc.gone) != (item.title, item.type, False):
-            self.store.change_document(doc.id, title=item.title, type=item.type, gone=False)
+        elif (had_gone := doc.gone) or (doc.title, doc.type) != (item.title, item.type):
+            with self.db.transaction():
+                self.store.change_document(doc.id, title=item.title, type=item.type, gone=False)
+                doc = self.store.document(doc.id)
+                if had_gone:
+                    self._event("document.back", doc.id, site, _about(doc))
         if item.content is None:
             if doc.problem != item.problem:
                 self.store.change_document(doc.id, problem=item.problem)
@@ -244,32 +371,39 @@ class DossierService:
             *(c.model_dump(mode="json") for c in [*item.copies, *item.limits]),
         ]
         reading = hashlib.sha256(dumps(how).encode()).hexdigest()
-        if self.store.latest(doc.id) == (hashlib.sha256(item.content).hexdigest(), reading):
+        within = f"{reading} within {self.cfg.memory_mb} MB, {self.cfg.seconds} s"  # one that failed is tried again with more
+        sha, *was = self.store.latest(doc.id) or ("", "", "")
+        if sha == hashlib.sha256(item.content).hexdigest() and was[0] == (within if was[1] == "failed" else reading):
+            if doc.problem and was[1] not in ("failed", "held"):  # it couldn't be read for a while, such as when it was too large
+                self.store.change_document(doc.id, problem=None)
             return 0
-        self._read(self.store.document(doc.id), item, reader, Names(setup.names.patterns), reading)
+        self._read(doc, item, setup.names.patterns, reading, within)
         return 1
 
-    def _read(self, doc: Document, item: Item, reader: Reader, names: Names, reading: str) -> None:
+    def _read(self, doc: Document, item: Item, patterns: list[str], reading: str, within: str) -> None:
         """Read one new version. It becomes the current one unless it can't be read, or says far less than the one before."""
         assert item.content is not None
         before = self.store.version(doc.current) if doc.current else None
-        said: dict[str, Any] = {"document_id": doc.id, "title": doc.title, "type": doc.type}
+        said = _about(doc)
         try:
-            read, state, problem = reader.read(item.content, item.media, names), "current", None
-            mark(read, item.copies, names)
-            limits(read, item.limits, names)
+            read = self._read_apart.do("read", item.reader, item.content, item.media, patterns, item.copies, item.limits)
+            state, problem = "current", None
+            self._ended.pop((doc.id, reading), None)
         except CannotRead as e:
+            if isinstance(e, Ended) and self._ended[doc.id, reading] < TRIES - 1:  # it may not be the file's fault
+                self._ended[doc.id, reading] += 1
+                self.store.change_document(doc.id, problem=f"{e}. It is tried again")
+                raise Again(f"{doc.title}: {e}") from e
+            log.warning("%s: %s can't be read: %s", doc.site, doc.key, e)
             read, state, problem = Read([]), "failed", str(e)
-        except Exception as e:  # a reader is a plug-in, and a file can be anything: this one only is not read
-            log.exception("%s: the reader failed on %s", doc.site, doc.key)
-            read, state, problem = Read([]), "failed", f"the reader failed on it ({type(e).__name__})"
         if state == "current" and before and len(read.facts) < before.facts / 2:
             state = "held"
             problem = f"it says {len(read.facts)} things, and the version before {before.facts}: a person has to let it through"
         with self.db.transaction():
+            doc = self.store.document(doc.id)  # a person may have let a version through meanwhile
             if problem and not read.problems:
                 read.problems = [problem]
-            v = self.store.add_version(doc, item.content, item.media, reading, state, read)
+            v = self.store.add_version(doc, item.content, item.media, within if state == "failed" else reading, state, read)
             said |= {"version_id": v.id, "number": v.number, "facts": v.facts, "problems": v.problems}
             if state == "current":
                 self._accept(doc, v)
@@ -277,7 +411,8 @@ class DossierService:
             else:
                 self.store.change_document(doc.id, problem=problem)
                 self._event(f"document.{state}", doc.id, doc.site, said | {"why": problem})
-            self.store.prune(doc.id, self.cfg.keep)
+            unused = self.store.prune(doc.id, self.cfg.keep)
+        self.store.drop(unused)
 
     def _accept(self, doc: Document, v: Version, by: str | None = None) -> None:
         self.store.make_current(doc, v.id, by)
@@ -285,11 +420,12 @@ class DossierService:
 
     async def decide_version(self, version_id: str, let_through: bool, by: str) -> Document:
         """Let a held version through, or refuse it and stay with the one before."""
-        by, v = _person(by), self.store.version(version_id)
-        if v.state != "held":
-            raise Conflict(f"version {v.number} isn't held: it is {v.state}")
-        doc = self.store.document(v.document_id)
+        by = _person(by)
         with self.db.transaction():
+            v = self.store.version(version_id)
+            if v.state != "held":
+                raise Conflict(f"version {v.number} isn't held: it is {v.state.replace('_', ' ')}")
+            doc = self.store.document(v.document_id)
             if let_through:
                 self._accept(doc, v, by)
             else:
@@ -300,11 +436,11 @@ class DossierService:
                 event,
                 doc.id,
                 doc.site,
-                {"document_id": doc.id, "title": doc.title, "type": doc.type, "version_id": v.id, "number": v.number, "by": by},
+                _about(doc) | {"version_id": v.id, "number": v.number, "by": by},
                 actor=by,
             )
         if let_through:
-            with contextlib.suppress(LatticeAway):
+            with contextlib.suppress(LatticeAway, LatticeRefused):
                 await self._match(doc.site, self._setup(doc.site))
         return self.store.document(doc.id)
 
@@ -314,6 +450,7 @@ class DossierService:
         docs = {d.id: d for d in self.store.documents([site])}
         names = {self._ref(setup, docs[n.document_id], n): n for n in self.store.names([site]) if n.state != "not_a_thing"}
         waiting: dict[str, list[Name]] = {}
+        refused: list[str] = []
         try:
             called = await self.lattice.called(setup.namespace, list(dict.fromkeys(ref for ref, _ in names)))
         except LatticeRefused as e:
@@ -324,27 +461,29 @@ class DossierService:
                 if n.entity != things[0]:  # new, or it was merged into another since
                     thing = await self.lattice.entity(setup.namespace, things[0])
                     kept = {"by": n.by, "decision": self.store.decision(n.id)} if n.by else {}
-                    self.store.set_name(
-                        n.id, "matched", entity=things[0], entity_name=thing["name"], entity_kind=thing["kind"], **kept
-                    )
+                    said = {"entity": things[0], "entity_name": thing["name"], "entity_kind": thing["kind"]}
+                    self.store.set_name(n.id, "matched", was=n, **said, **kept)
                 continue
             if n.state in ("waiting", "unknown") and time.monotonic() - self._asked.get(n.id, -ASK_AGAIN) < ASK_AGAIN:
                 continue
             try:
                 could = await self.lattice.could_be(setup.namespace, setup.names, n.text)
-            except LatticeRefused as e:
-                raise LatticeAway(f"Lattice refused to say what a name could be: {e}") from e
+            except LatticeRefused as e:  # this one; the others can still be asked about
+                refused.append(f"what {n.text} could be: {e}")
+                continue
             self._asked[n.id] = time.monotonic()
             state = "waiting" if could and could[0].score >= setup.names.ask_from else "unknown"
             if (n.state, [c.id for c in n.could_be]) != (state, [c.id for c in could]):
-                self.store.set_name(n.id, state, could_be=could)
-                if state == "waiting" and n.state != "waiting":
+                done = self.store.set_name(n.id, state, was=n, could_be=could)
+                if done and state == "waiting" and n.state != "waiting":
                     waiting.setdefault(n.document_id, []).append(n)
         for document_id, of_it in waiting.items():
             told = {"document_id": document_id, "title": docs[document_id].title, "names": [n.text for n in of_it]}
             self._event("names.waiting", document_id, site, told)
         await self._compare(site, setup)
         await self._tell(site, setup)
+        if refused:
+            raise LatticeRefused(f"Lattice refused to say {refused[0]}{f', and {len(refused) - 1} more' if refused[1:] else ''}")
 
     def _ref(self, setup: Setup, doc: Document, n: Name) -> tuple[str, str]:
         """What Lattice knows a name by: its identifier, or once a person has said what it is, Dossier's own record of that."""
@@ -360,8 +499,7 @@ class DossierService:
                 continue
             state, relation = await self._standing(setup, c)
             if (state, relation) != (c.state, c.relation):
-                self.store.set_connection(c.id, state, relation)
-                if state == "waiting":
+                if self.store.set_connection(c.id, state, relation, undecided=True) and state == "waiting":
                     self._event(
                         "connection.waiting",
                         c.id,
@@ -370,15 +508,26 @@ class DossierService:
                         entities=[str(c.start.entity), str(c.end.entity)],
                     )
 
-    async def _tell(self, site: str, setup: Setup) -> None:
+    async def _tell(self, site: str, setup: Setup | None) -> None:
+        async with self._deciding:
+            await self._tell_now(site, setup)
+
+    async def _tell_now(self, site: str, setup: Setup | None) -> None:
         """Tell Lattice what documents say of each thing whose name is matched, its shape and what the setup copies, and take back
-        what none says now."""
+        what none says now. With no ``setup``, the site was taken down, and all of it is."""
         names = {n.id: n for n in self.store.names([site])}
         docs = {d.id: d for d in self.store.documents([site])}
-        sent, now_, records = self.store.told(site), {}, []
-        for name_id, (at, shapes, copies) in self.store.of_things(site).items():
+        sent, now_, records = self.store.told(site), {}, {}
+        refused: dict[str, str] = {}
+        for name_id, (_, ns) in list(sent.items()):  # the site was in another namespace before
+            if setup and ns not in (None, setup.namespace):
+                if why := await self._take_back(self.store.name(name_id), docs, str(ns), setup.namespace):
+                    refused[name_id] = why
+                del sent[name_id]
+        for name_id, (at, shapes, copies) in self.store.of_things(site).items() if setup else ():
+            assert setup
             n = names[name_id]
-            if n.state != "matched":
+            if n.state != "matched" or name_id in refused:
                 continue
             attributes = dict(copies)
             with contextlib.suppress(
@@ -388,24 +537,35 @@ class DossierService:
             if not attributes:
                 continue
             now_[n.id] = hashlib.sha256(dumps([n.entity, n.by, attributes]).encode()).hexdigest()
-            if sent.get(n.id) != now_[n.id]:
+            if sent.get(n.id, (None, None))[0] != now_[n.id]:
                 source, key = self._own(docs[n.document_id], n.text).split(":", 1)
                 record: dict[str, Any] = {"source": source, "key": key, "attributes": attributes, "observed_at": at}
                 if not n.by:
                     record["identifiers"] = {setup.names.scheme: f"{setup.names.prefix}{n.text}"}
-                records.append(record)
-        try:
-            await self.lattice.tell(setup.namespace, records)
-            for name_id in sent.keys() - now_.keys():
-                n = self.store.name(name_id)
-                own = self._own(docs[n.document_id], n.text)
-                await self.lattice.tell_no_more(setup.namespace, own, joined=n.state == "matched" and n.by is not None)
-        except LatticeRefused as e:
-            raise LatticeAway(f"Lattice refused what is said of a thing: {e}") from e
-        with self.db.transaction():
-            for name_id in sent.keys() | now_.keys():
-                if sent.get(name_id) != now_.get(name_id):
-                    self.store.set_told(name_id, now_.get(name_id))
+                records[n.id] = record
+        if setup:
+            refused |= await self.lattice.tell(setup.namespace, records)
+            for name_id in records.keys() - refused.keys():
+                self.store.set_told(name_id, now_[name_id], setup.namespace)
+        for name_id in sent.keys() - now_.keys():
+            ns = sent[name_id][1] or (setup.namespace if setup else None)
+            if why := await self._take_back(self.store.name(name_id), docs, ns, ns):
+                refused[name_id] = why
+        if refused:
+            first = next(iter(refused))
+            more = f", and of {len(refused) - 1} more" if len(refused) > 1 else ""
+            raise LatticeRefused(f"Lattice refused what is said of {self.store.name(first).text}: {refused[first]}{more}")
+
+    async def _take_back(self, n: Name, docs: dict[str, Document], ns: str | None, now_in: str | None) -> str | None:
+        """Take back what Lattice was told of a thing. Gives why, when Lattice refuses."""
+        if ns:
+            joined = n.state == "matched" and n.by is not None and ns == now_in
+            try:
+                await self.lattice.tell_no_more(ns, self._own(docs[n.document_id], n.text), joined=joined)
+            except LatticeRefused as e:
+                return str(e)
+        self.store.set_told(n.id, None)
+        return None
 
     async def _standing(self, setup: Setup, c: Connection) -> tuple[str, str | None]:
         """Whether Lattice has a connection, or what it would be there."""
@@ -433,7 +593,12 @@ class DossierService:
     async def decide_name(self, name_id: str, entity: str | None, by: str, why: str = "") -> Name:
         """A person says which thing a name in a document is, or with no ``entity``, that it is none. Lattice is told, so that any
         piece can look the name up there. It holds for the later versions of the document too."""
-        by, n = _person(by), self.store.name(name_id)
+        by = _person(by)
+        async with self._deciding:
+            return await self._decide_name(name_id, entity, by, why)
+
+    async def _decide_name(self, name_id: str, entity: str | None, by: str, why: str) -> Name:
+        n = self.store.name(name_id)
         setup, doc = self._setup(n.site), self.store.document(n.document_id)
         own = self._own(doc, n.text)
         said: dict[str, Any] = {}
@@ -458,14 +623,18 @@ class DossierService:
                 "by": by,
             }
             self._event("name.decided", n.id, n.site, told, actor=by, entities=[said["entity"]] if entity else [])
-        with contextlib.suppress(LatticeAway):
+        with contextlib.suppress(LatticeAway, LatticeRefused):
             await self._compare(n.site, setup)
-            await self._tell(n.site, setup)
+            await self._tell_now(n.site, setup)
         return self.store.name(n.id)
 
     async def decide_connection(self, connection_id: str, accept: bool, by: str, relation: str | None = None) -> Connection:
         """A person says whether a line on a drawing is so. Accepted, it becomes a relation in Lattice."""
         by = _person(by)
+        async with self._deciding:
+            return await self._decide_connection(connection_id, accept, by, relation)
+
+    async def _decide_connection(self, connection_id: str, accept: bool, by: str, relation: str | None) -> Connection:
         c = self._connection(connection_id)
         setup, doc = self._setup(c.site), self.store.document(c.document_id)
         own = self._own(doc, f"{c.start.text}>{c.end.text}")
@@ -620,12 +789,8 @@ class DossierService:
         v = self.store.version(version_id)
         if not (v.media == "application/pdf" or v.media.startswith("image/")) or not 1 <= page <= v.pages:
             raise LookupError(f"version {v.number} has no page {page} to show")
-        if v.media != "application/pdf":
-            im, out = pictures(self.store.content(v))[page - 1], io.BytesIO()
-            im.thumbnail((2000, 2000))
-            im.save(out, format="PNG")
-            return out.getvalue()
-        with pdfplumber.open(io.BytesIO(self.store.content(v))) as pdf:
-            out = io.BytesIO()
-            pdf.pages[page - 1].to_image(resolution=130).original.save(out, format="PNG")
-        return out.getvalue()
+        try:
+            shown: bytes = self._show_apart.do("picture", self.store.content(v), v.media, page)
+        except (CannotRead, Stopped) as e:
+            raise LookupError(f"page {page} can't be shown: {e}") from e
+        return shown

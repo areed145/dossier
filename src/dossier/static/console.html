@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Seer</title>
+<title>Dossier</title>
 <link rel="icon" href="/static/favicon.svg">
 <meta name="theme-color" content="#111217">
 <script>
@@ -15,7 +15,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
 <style>
-  /* The shared areed145 tokens (Coconut Barometer, Homelab), as in Relay's console. Accent: Seer's lamp. */
+  /* The shared areed145 tokens (Coconut Barometer, Homelab), as in Relay's console.  */
   :root {
     --bg: #f6f5f3; --surface: #ffffff; --surface-2: #efede9; --fg: #1c1917; --muted: #6f6a65; --line: #e4e1dc;
     --accent: #0e7490; --accent-fg: #ffffff; --accent-soft: color-mix(in srgb, #0e7490 12%, #ffffff);
@@ -79,7 +79,7 @@
   a { color: var(--accent); } .ok { color: var(--ok); } .warn { color: var(--warn); } .no { color: var(--no); }
   .pages { overflow-x: auto; } .sheet { position: relative; background: #fff; border-radius: 6px; margin: 12px 0; min-width: 760px; }
   .key { display: inline-block; width: 12px; height: 12px; border: 2px solid #15803d; border-radius: 3px; margin: 0 6px -1px 0; }
-  .sheet img { display: block; width: 100%; }
+  .sheet img { display: block; width: 100%; min-height: 400px; } .sheet img[src] { min-height: 0; }
   .sheet a { position: absolute; border: 2px solid #15803d; background: rgba(21,128,61,.10); border-radius: 3px; }
   .sheet a.waiting { border-color: #b45309; background: rgba(251,191,36,.25); }
   .sheet a.unknown { border-color: #6f6a65; background: rgba(111,106,101,.10); }
@@ -127,13 +127,17 @@ const state = n => n.state === "matched" ? `<span class="ok">${esc(short(n.entit
   : n.state === "waiting" ? '<span class="warn">to settle</span>' : n.state === "not_a_thing" ? "no thing" : n.state === "new" ? "not asked yet" : "not in Lattice";
 
 async function waiting() {
-  const [names, joins, docs] = await Promise.all([get("api/names?state=waiting&limit=1000"), get("api/connections?state=waiting&limit=1000"), get("api/documents?limit=1000")]);
+  const [names, joins, docs, lost] = await Promise.all([get("api/names?state=waiting&limit=1000"), get("api/connections?state=waiting&limit=1000"), get("api/documents?limit=1000"), get("api/missing")]);
   const doc = Object.fromEntries(docs.items.map(d => [d.id, d])), stuck = docs.items.filter(d => d.problem);
   const seen = {};
   await Promise.all([...new Set(names.items.map(n => n.document_id))].map(async id => {
     for (const f of (await get(`api/facts?document=${id}&limit=1000`)).items) for (const n of f.names) seen[n.id] ??= f;
   }));
-  let h = `<h1>${names.total + joins.total + stuck.length || "Nothing"} to settle</h1><p class="intro">Where Lattice can't be sure, you say. What you settle holds for later versions of the same document.</p>`;
+  let h = `<h1>${names.total + joins.total + stuck.length + lost.total || "Nothing"} to settle</h1><p class="intro">Where Lattice can't be sure, you say. What you settle holds for later versions of the same document.</p>`;
+  if (lost.total) h += "<h2>Gone, or out of reach?</h2><div class=cards>" + lost.items.map(m => `<div class="card">
+    <h3>${m.documents.length} of ${m.had} documents aren't in ${esc(m.source)} now</h3><p class="muted">${esc(m.site)}: ${esc(m.documents.slice(0, 5).map(d => d.title).join(", "))}${m.documents.length > 5 ? " and more" : ""}</p>
+    <p class="muted">If a disk or a folder is only away, there is nothing to do: they count until it is back.</p>
+    <div class="act"><button class="do" data-lost="${esc(m.site)}/${esc(m.source)}">They are gone</button></div></div>`).join("") + "</div>";
   if (names.items.length) h += "<h2>What is meant?</h2><div class=cards>" + names.items.map(n => { const f = seen[n.id]; return `<div class="card">
     <h3>“${esc(n.text)}”</h3><p class="muted"><a href="#doc/${n.document_id}/${f?.id || ""}">${esc(f?.cite || doc[n.document_id]?.title)}</a></p>
     ${f && f.text !== n.text ? `<p class="muted">${esc(f.text.slice(0, 180))}</p>` : ""}
@@ -153,7 +157,8 @@ async function documents() {
     (d.total ? "" : '<tr><td class="empty" colspan="4">Nothing read yet. A site\'s setup says what to read.</td></tr>') + "</tbody></table></div>";
 }
 async function one(id, shown) {
-  const d = await get("api/documents/" + id), v = d.versions.find(x => x.id === d.current);
+  const d = await get("api/documents/" + encodeURIComponent(id)), v = d.versions.find(x => x.id === d.current);
+  id = d.id;  // from here on Dossier's own, and not what the address says
   const facts = v ? (await get(`api/facts?document=${id}&limit=1000`)) : {items: [], total: 0};
   let h = `<h1>${esc(d.title)}</h1><p class="intro">${esc(d.type)} · ${esc(d.site)} · ${v ? `version ${v.number}, read ${esc(v.at.slice(0, 16).replace("T", " "))} UTC` : "not read"}</p>`;
   for (const p of [d.problem, ...(v?.problems || [])].filter(Boolean)) h += `<p class="warn">${esc(p)}</p>`;
@@ -165,7 +170,11 @@ async function one(id, shown) {
     h += "</div>"; if (facts.items.some(f => f.kind === "tag")) h += `<p class="muted"><i class="key"></i>in Lattice &nbsp; <i class="key" style="border-color:#b45309"></i>to settle &nbsp; <i class="key" style="border-color:#6f6a65"></i>not in Lattice</p>`; }
   h += `<h2>What it says</h2>` + facts.items.filter(f => f.kind !== "tag" || f.id === shown).map(f => `<div class="fact ${f.id === shown ? "shown" : ""}" id="${f.id}">${f.data.heading ? `<b>${esc(f.data.heading)}</b>\n` : ""}${esc(f.text)}<div class="muted">${f.kind === "passage" ? "" : esc(f.kind.replaceAll("_", " ")) + " · "}<a href="#doc/${id}/${f.id}">${esc(f.cite.split(", ").slice(2).join(", ") || "here")}</a>${f.names.map(n => ` · ${esc(n.text)}: ${state(n)}`).join("")}</div></div>`).join("");
   main.innerHTML = h;
-  document.querySelectorAll("img[data-page]").forEach(async i => { i.src = URL.createObjectURL(await (await call("api/versions/" + i.dataset.page)).blob()); });
+  const seen = new IntersectionObserver(all => all.filter(e => e.isIntersecting).forEach(async ({target: i}) => {
+    seen.unobserve(i);  // a page is drawn when it is looked at: a manual has hundreds
+    try { i.src = URL.createObjectURL(await (await call("api/versions/" + i.dataset.page)).blob()); } catch (e) { i.alt = e.message; }
+  }), {rootMargin: "600px"});
+  document.querySelectorAll("img[data-page]").forEach(i => seen.observe(i));
   if (shown) (document.querySelector(".sheet a.shown") || $(shown))?.scrollIntoView({block: "center"});
 }
 async function search(q = "") {
@@ -184,12 +193,13 @@ document.addEventListener("click", async e => {
   const b = e.target.closest("button, tr[data-go]"); if (!b) return;
   const d = b.dataset;
   if (d.go) { location.hash = d.go; return; }
-  if (!d.name && !d.join && !d.version) return;
+  if (!d.name && !d.join && !d.version && !d.lost) return;
   const by = person(); if (!by) return;
   b.disabled = true;
   try {
     if (d.name) { await call(`api/names/${d.name}/decide`, {entity: d.entity || null, by}); say(d.entity ? "Settled, and Lattice knows" : "Settled: it names nothing"); }
     if (d.join) { await call(`api/connections/${d.join}/decide`, {accept: !!d.yes, by}); say(d.yes ? "Added to Lattice" : "Left out"); }
+    if (d.lost) { await call(`api/missing/${d.lost}/decide`, {by}); say("Marked as gone"); }
     if (d.version) { await call(`api/versions/${d.version}/decide`, {let_through: !!d.yes, by}); say(d.yes ? "Let through" : "Refused"); }
     show();
   } catch (err) { b.disabled = false; say(err.message); }

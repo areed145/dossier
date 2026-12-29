@@ -15,5 +15,6 @@
 - **One token for everything.** Whoever has it can read every project and can settle names as anyone. Don't put documents in it
   that some of its users mustn't see.
 - **Tables are read whole each time,** up to 20,000 rows. A large table needs a view.
+  One that changes at every look is kept whole each time, about 16 MB for 20,000 rows: look at it less often, with `every`.
 - **The MCP server has no token.** It listens on this computer only, unless `--host` says otherwise.
 - **No sign-in and no terminal console.**

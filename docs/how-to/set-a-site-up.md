@@ -11,7 +11,9 @@ Where the files and databases are is the node's business. What is in them is the
     ```
 
     Give Dossier a database login that can only read. It asks Postgres for a read-only connection, and opens SQLite as
-    read-only, but the login is the real lock.
+    read-only, but the login is the real lock. A SQLite
+    database in WAL mode can't be opened from a folder that Dossier can't write to: give it a copy, made with
+    `sqlite3 live.db ".backup copy.db"`.
 
 2. **Write the site's setup:**
 

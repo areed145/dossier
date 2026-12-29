@@ -98,17 +98,27 @@ class Lattice:
         except LatticeRefused:  # somebody took it back in Lattice already
             return
 
-    async def tell(self, ns: str, records: list[dict[str, Any]]) -> None:
+    async def tell(self, ns: str, records: dict[str, dict[str, Any]]) -> dict[str, str]:
         """Send what is said of things, each in Dossier's own record of a name. No record stands alone: it has the identifier that
-        Lattice knows the thing by, or a person joined it."""
-        for i in range(0, len(records), 500):
-            await self._call("POST", f"/api/ns/{ns}/records", json={"records": records[i : i + 500]})
+        Lattice knows the thing by, or a person joined it. Gives those that it refused, and why."""
+        ids, refused = list(records), {}
+        for i in range(0, len(ids), 500):
+            some = ids[i : i + 500]
+            try:
+                await self._call("POST", f"/api/ns/{ns}/records", json={"records": [records[k] for k in some]})
+            except LatticeRefused:  # all of them, for one: so each by itself
+                for k in some:
+                    try:
+                        await self._call("POST", f"/api/ns/{ns}/records", json={"records": [records[k]]})
+                    except LatticeRefused as e:
+                        refused[k] = str(e)
+        return refused
 
     async def tell_no_more(self, ns: str, ref: str, joined: bool) -> None:
         """Take it back. The record stays when a person joined it, for the name still means that thing."""
         if joined:
             source, key = ref.split(":", 1)
-            await self.tell(ns, [{"source": source, "key": key}])
+            await self._call("POST", f"/api/ns/{ns}/records", json={"records": [{"source": source, "key": key}]})
         else:
             await self._forget(ns, ref)
 
