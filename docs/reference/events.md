@@ -13,6 +13,7 @@ its `namespace`.
 | `records.document.let_through` | A person let a held version through |
 | `records.document.refused` | A person refused a held version |
 | `records.document.gone` | A source no longer has a document |
+| `records.document.back` | A source has a document again that was gone |
 | `records.names.waiting` | Names in a document wait for a person to say which things they are |
 | `records.name.decided` | A person said which thing a name is, or that it is none |
 | `records.connection.waiting` | A drawing joins two things, and Lattice has nothing between them |

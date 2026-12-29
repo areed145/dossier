@@ -7,6 +7,7 @@ clear which thing it is about, nothing is taken, and the version's problems say 
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Any
 
@@ -64,7 +65,7 @@ def limits(read: Read, rules: list[LimitRule], names: Names) -> None:
                 limit = {"thing": thing, "reading": reading, "way": way, "value": value, "unit": unit, "called": column}
                 said.setdefault((thing, reading, way, column), []).append((f, limit))
     for (thing, reading, _, column), found in said.items():
-        if len(values := dict.fromkeys(f"{x['value']:g} {x['unit'] or ''}".strip() for _, x in found)) > 1:
+        if len(values := dict.fromkeys(f"{x['value']:.15g} {x['unit'] or ''}".strip() for _, x in found)) > 1:
             read.problems.append(f"{column} of {thing}, {reading}, is {' and '.join(values)} here, so neither is a limit")
             continue
         f, limit = found[0]
@@ -75,10 +76,14 @@ def limits(read: Read, rules: list[LimitRule], names: Names) -> None:
 
 def _number(raw: Any) -> float | None:
     """A number as it is written, with commas between thousands or none. Nothing is guessed: 1,5 is no number here."""
-    if isinstance(raw, int | float) and not isinstance(raw, bool):
-        return float(raw)
     text = str(raw).strip()
-    return float(text.replace(",", "")) if re.fullmatch(r"[-+]?(\d+|\d{1,3}(,\d{3})+)(\.\d+)?", text) else None
+    if isinstance(raw, int | float) and not isinstance(raw, bool):
+        value = float(raw)
+    elif re.fullmatch(r"[-+]?(\d+|\d{1,3}(,\d{3})+)(\.\d+)?", text):
+        value = float(text.replace(",", ""))
+    else:
+        return None
+    return value if math.isfinite(value) else None
 
 
 def _told(f: Found) -> dict[str, Any]:

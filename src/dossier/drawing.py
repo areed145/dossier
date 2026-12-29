@@ -133,25 +133,25 @@ class DrawingReader:
         with pdf:
             for page in pdf.pages:
                 out.pages += 1
-                if not page.chars:
-                    if not page.images:
-                        out.problems.append(f"page {page.page_number} has no text")
-                    elif not scan.can_read():
-                        out.problems.append(scan.MISSING.format(page.page_number))
-                    else:
-                        picture, coarse = scan.of_page(page)
-                        self._scanned(picture, page.page_number, (float(page.width), float(page.height)), names, out)
-                        out.problems += [coarse] if coarse else []
-                    continue
-                self._page(page, names, out)
+                if page.chars:
+                    self._page(page, names, out)
+                elif not page.images:
+                    out.problems.append(f"page {page.page_number} has no text")
+                elif not scan.can_read():
+                    out.problems.append(scan.MISSING.format(page.page_number))
+                else:
+                    picture, coarse = scan.of_page(page)
+                    self._scanned(picture, page.page_number, (float(page.width), float(page.height)), names, out)
+                    out.problems += [coarse] if coarse else []
+                page.close()  # a page's letters take megabytes
         return out
 
     def _pictures(self, content: bytes, names: Names) -> Read:
-        pages = scan.pictures(content)
         if not scan.can_read():
             raise CannotRead(scan.MISSING.format(1))
-        out = Read([], len(pages))
-        for n, im in enumerate(pages, 1):
+        out = Read([])
+        for n, im in enumerate(scan.pictures(content), 1):
+            out.pages = n
             self._scanned(im, n, (im.width * 72 / scan.DPI, im.height * 72 / scan.DPI), names, out)
         return out
 

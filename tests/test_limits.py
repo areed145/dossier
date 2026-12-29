@@ -108,4 +108,7 @@ async def test_the_limits_of_known_things_are_served(lists, api, lattice):
     assert lists.limits(project="other") == [] and lists.limits(entity="lt-W-101") == []
     lists.drop()
     await lists.look()
+    [missing] = lists.missing.values()
+    assert len(lists.limits()) == 2  # the only document: it could be the folder that is away
+    await lists.let_go(missing.site, missing.source, "Sam")
     assert lists.limits() == []

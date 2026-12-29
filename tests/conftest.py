@@ -19,7 +19,7 @@ def lattice() -> FakeLattice:
 @pytest.fixture
 def svc(tmp_path: Path, lattice: FakeLattice) -> DossierService:
     """The sample's site set up, and not looked at yet."""
-    s = sample_service(tmp_path, lattice=lattice)
+    s = sample_service(tmp_path, lattice=lattice, memory_mb=0)  # read in this process: `test_apart` has the other
     s.set_up("northfield", sample_setup(), "test")
     return s
 

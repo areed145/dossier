@@ -54,7 +54,9 @@ def test_lattice_away_is_said(api, lattice):
     n = api.get("/api/names", params={"state": "waiting"}).json()["items"][0]
     assert api.post(f"/api/names/{n['id']}/decide", json={"entity": "lt-SWD-P", "by": "Sam"}).status_code == 502
     api.post("/api/look")
-    assert api.get("/readyz").status_code == 503 and "lattice" in api.get("/healthz").json()["away"]
+    ready = api.get("/readyz")
+    assert ready.status_code == 503 and ready.json()["checks"] == {"relay": True, "lattice": False, "sources": True}
+    assert api.get("/healthz").json()["away"] == 1 and "refused" in api.get("/api/info").json()["away"]["lattice"]
 
 
 def test_setups_come_and_go(api):

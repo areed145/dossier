@@ -116,12 +116,13 @@ class Store:
         rows = self.db.query("SELECT * FROM dossier_versions WHERE document_id = ? ORDER BY number DESC", (document_id,))
         return [self._version(r) for r in rows]
 
-    def latest(self, document_id: str) -> tuple[str, str] | None:
-        """The newest version's bytes and how it was read, to tell whether there is anything new."""
+    def latest(self, document_id: str) -> tuple[str, str, str] | None:
+        """The newest version's bytes, how it was read and its state, to tell whether there is anything new."""
         row = self.db.one(
-            "SELECT sha256, reading FROM dossier_versions WHERE document_id = ? ORDER BY number DESC LIMIT 1", (document_id,)
+            "SELECT sha256, reading, state FROM dossier_versions WHERE document_id = ? ORDER BY number DESC LIMIT 1",
+            (document_id,),
         )
-        return (row["sha256"], row["reading"]) if row else None
+        return (row["sha256"], row["reading"], row["state"]) if row else None
 
     def add_version(self, doc: Document, content: bytes, media: str, reading: str, state: str, read: Read) -> Version:
         sha = hashlib.sha256(content).hexdigest()
@@ -149,37 +150,25 @@ class Store:
 
     def _add_facts(self, doc: Document, v: Version, read: Read) -> None:
         ids = {r["text"]: r["id"] for r in self.db.query("SELECT id, text FROM dossier_names WHERE document_id = ?", (doc.id,))}
+        facts, names = [], []
+        joins: dict[tuple[str, str, str], None] = {}  # in order, and each once
         for seq, f in enumerate(read.facts):
             fid = f"fact_{new_id()}"
-            self.db.execute(
-                "INSERT INTO dossier_facts "
-                "(id, version_id, document_id, seq, kind, text, data, spot, confidence, copies, limits) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    fid,
-                    v.id,
-                    doc.id,
-                    seq,
-                    f.kind,
-                    f.text,
-                    dumps(f.data),
-                    dumps(f.spot.model_dump(exclude_none=True)),
-                    f.confidence,
-                    dumps(f.copies),
-                    dumps(f.limits),
-                ),
-            )
+            spot = dumps(f.spot.model_dump(exclude_none=True))
+            about = (f.kind, f.text, dumps(f.data), spot, f.confidence, dumps(f.copies), dumps(f.limits))
+            facts.append((fid, v.id, doc.id, seq, *about))
             for said in f.names:
                 if said.text not in ids:
                     ids[said.text] = f"name_{new_id()}"
-                    self.db.execute(
-                        "INSERT INTO dossier_names (id, document_id, site, text, state, at) VALUES (?, ?, ?, ?, 'new', ?)",
-                        (ids[said.text], doc.id, doc.site, said.text, v.at),
-                    )
-                self.db.execute(
-                    "INSERT INTO dossier_fact_names (fact_id, name_id, role) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
-                    (fid, ids[said.text], said.role),
-                )
+                    names.append((ids[said.text], doc.id, doc.site, said.text, v.at))
+                joins[fid, ids[said.text], said.role] = None
+        self.db.many(
+            "INSERT INTO dossier_facts (id, version_id, document_id, seq, kind, text, data, spot, confidence, copies, limits) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            facts,
+        )
+        self.db.many("INSERT INTO dossier_names (id, document_id, site, text, state, at) VALUES (?, ?, ?, ?, 'new', ?)", names)
+        self.db.many("INSERT INTO dossier_fact_names (fact_id, name_id, role) VALUES (?, ?, ?)", list(joins))
 
     def set_version(self, version_id: str, state: str, by: str | None = None) -> None:
         self.db.execute("UPDATE dossier_versions SET state = ?, by = COALESCE(?, by) WHERE id = ?", (state, by, version_id))
@@ -188,19 +177,35 @@ class Store:
         if doc.current and doc.current != version_id:
             self.set_version(doc.current, "former")
         self.set_version(version_id, "current", by)
+        self.db.execute(  # what waited for a person is older than what is said now
+            "UPDATE dossier_versions SET state = 'passed_over' WHERE document_id = ? AND state = 'held' AND number < "
+            "(SELECT number FROM dossier_versions WHERE id = ?)",
+            (doc.id, version_id),
+        )
         self.change_document(doc.id, current=version_id, problem=None, gone=False)
 
-    def prune(self, document_id: str, keep: int) -> None:
-        """Forget the oldest versions, with their bytes when nothing else has the same."""
+    def prune(self, document_id: str, keep: int) -> list[str]:
+        """Forget the oldest versions, with the names that only they had and nobody decided. Gives the bytes that nothing has now,
+        for ``drop`` once that is written."""
         rows = self.db.query(
             "SELECT id, sha256, state FROM dossier_versions WHERE document_id = ? ORDER BY number DESC", (document_id,)
         )
-        for r in rows[keep:]:
-            if r["state"] == "current":
-                continue
-            self.db.execute("DELETE FROM dossier_versions WHERE id = ?", (r["id"],))
-            if not self.db.one("SELECT 1 AS x FROM dossier_versions WHERE sha256 = ?", (r["sha256"],)):
-                self._path(r["sha256"]).unlink(missing_ok=True)
+        if not (old := [r for r in rows[keep:] if r["state"] != "current"]):
+            return []
+        self.db.many("DELETE FROM dossier_versions WHERE id = ?", [(r["id"],) for r in old])
+        self.db.execute(
+            """DELETE FROM dossier_names WHERE document_id = ? AND by IS NULL
+               AND id NOT IN (SELECT name_id FROM dossier_fact_names) AND id NOT IN (SELECT name_id FROM dossier_told)
+               AND id NOT IN (SELECT start_name FROM dossier_connections WHERE by IS NOT NULL)
+               AND id NOT IN (SELECT end_name FROM dossier_connections WHERE by IS NOT NULL)""",
+            (document_id,),
+        )
+        had = "SELECT 1 AS x FROM dossier_versions WHERE sha256 = ?"
+        return [sha for sha in {r["sha256"] for r in old} if not self.db.one(had, (sha,))]
+
+    def drop(self, shas: list[str]) -> None:
+        for sha in shas:
+            self._path(sha).unlink(missing_ok=True)
 
     def _path(self, sha: str) -> Path:
         return self.files / sha[:2] / sha
@@ -296,12 +301,17 @@ class Store:
         )
         return [self._name(r) for r in rows]
 
-    def set_name(self, name_id: str, state: str, **fields: Any) -> None:
+    def set_name(self, name_id: str, state: str, *, was: Name | None = None, **fields: Any) -> bool:
+        """Only if it is still as it ``was``, when that is given: a person may have decided it since. Says whether it did."""
         could = [c.model_dump() for c in fields.pop("could_be", [])]
         cols = {"state": state, "entity": None, "entity_name": None, "entity_kind": None, "decision": None, "by": None} | fields
         cols |= {"could_be": dumps(could), "at": iso(now())}
         sets = ", ".join(f"{k} = ?" for k in cols)
-        self.db.execute(f"UPDATE dossier_names SET {sets} WHERE id = ?", (*cols.values(), name_id))
+        still, args = "", []
+        if was:
+            still = " AND state = ? AND COALESCE(by, '') = ? AND COALESCE(entity, '') = ?"
+            args = [was.state, was.by or "", was.entity or ""]
+        return self.db.execute(f"UPDATE dossier_names SET {sets} WHERE id = ?{still}", (*cols.values(), name_id, *args)) > 0
 
     # -- what Lattice is told of things ------------------------------------------------------------------------------
     def of_things(self, site: str) -> dict[str, tuple[str, list[dict[str, Any]], dict[str, Any]]]:
@@ -322,15 +332,21 @@ class Store:
             copies.update(loads(r["copies"]).get(r["text"], {}))
         return out
 
-    def told(self, site: str) -> dict[str, str]:
-        """What Lattice was last told of each name's thing."""
+    def told(self, site: str) -> dict[str, tuple[str, str | None]]:
+        """What Lattice was last told of each name's thing, and in which namespace."""
         rows = self.db.query("SELECT t.* FROM dossier_told t JOIN dossier_names n ON n.id = t.name_id WHERE n.site = ?", (site,))
-        return {r["name_id"]: r["sent"] for r in rows}
+        return {r["name_id"]: (r["sent"], r["namespace"]) for r in rows}
 
-    def set_told(self, name_id: str, sent: str | None) -> None:
+    def told_sites(self) -> list[str]:
+        rows = self.db.query(
+            "SELECT DISTINCT n.site FROM dossier_told t JOIN dossier_names n ON n.id = t.name_id ORDER BY n.site"
+        )
+        return [r["site"] for r in rows]
+
+    def set_told(self, name_id: str, sent: str | None, namespace: str | None = None) -> None:
         self.db.execute("DELETE FROM dossier_told WHERE name_id = ?", (name_id,))
         if sent:
-            self.db.execute("INSERT INTO dossier_told (name_id, sent) VALUES (?, ?)", (name_id, sent))
+            self.db.execute("INSERT INTO dossier_told (name_id, sent, namespace) VALUES (?, ?, ?)", (name_id, sent, namespace))
 
     # -- connections -------------------------------------------------------------------------------------------------
     def connect(self, document_id: str, site: str, version_id: str) -> None:
@@ -379,8 +395,13 @@ class Store:
             out.append(Connection(**r, start=start, end=end))
         return out
 
-    def set_connection(self, connection_id: str, state: str, relation: str | None = None, by: str | None = None) -> None:
-        self.db.execute(
-            "UPDATE dossier_connections SET state = ?, relation = ?, by = ?, at = ? WHERE id = ?",
+    def set_connection(
+        self, connection_id: str, state: str, relation: str | None = None, by: str | None = None, *, undecided: bool = False
+    ) -> bool:
+        """With ``undecided``, only if no person has decided it since. Says whether it did."""
+        still = " AND by IS NULL" if undecided else ""
+        done = self.db.execute(
+            f"UPDATE dossier_connections SET state = ?, relation = ?, by = ?, at = ? WHERE id = ?{still}",
             (state, relation, by, iso(now()), connection_id),
         )
+        return done > 0

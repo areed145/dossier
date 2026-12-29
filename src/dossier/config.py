@@ -27,9 +27,14 @@ class Config(NodeConfig):
     databases: dict[str, Secret] = Field(default_factory=dict, description="Databases that a setup may name, each with its URL")
     every: str = Field("5m", description="How often every source is looked at")
     keep: int = Field(10, ge=1, description="How many versions of each document to keep, the current one included")
+    keep_events: str = Field("30d", description="How long an event that was sent stays in the outbox")
     largest: int = Field(50_000_000, ge=1, description="A file with more bytes than this isn't read")
+    memory_mb: int = Field(
+        3_000, ge=0, description="Reading one file may take this much memory, in a process of its own; 0 reads in Dossier's own"
+    )
+    seconds: int = Field(3600, ge=1, description="Reading one file may take this long")
 
-    @field_validator("every")
+    @field_validator("every", "keep_events")
     @classmethod
     def _duration(cls, v: str) -> str:
         parse_duration(v)

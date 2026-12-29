@@ -2,7 +2,7 @@
 
 Every change Dossier makes is written to its ``dossier_events`` table in the same transaction as the change. The
 outbox pump then publishes unsent rows through Relay, in order, and marks them sent, so an event is never lost when
-NATS is down and never published for a change that rolled back. The same table is each record's history.
+NATS is down and never published for a change that rolled back.
 
 ``RelayBus`` talks to a real NATS through ``relay.client``. ``MemoryBus`` keeps everything in-process, for tests and
 for running Dossier alone (see the "every piece runs alone" rule).
@@ -13,12 +13,14 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+from collections import deque
 from collections.abc import Awaitable, Callable
+from datetime import datetime, timedelta
 from typing import Any, Protocol
 
 from relay import Envelope, Kind, Registry, Relay, Source, SubjectError, ValidationFailed, matches, new_id
 
-from .db import Database, dumps, iso, loads, now
+from .db import Database, dumps, iso, loads, now, parse_time
 
 log = logging.getLogger("dossier.bus")
 
@@ -48,7 +50,9 @@ class Bus(Protocol):
 
     async def start(self) -> None: ...
     async def close(self) -> None: ...
-    async def publish(self, kind: str, data: Any, *, entities: list[str], correlation: str | None) -> None: ...
+    async def publish(
+        self, kind: str, data: Any, *, entities: list[str], correlation: str | None, eid: str | None, at: datetime | None
+    ) -> None: ...
     async def consume(self, pattern: str, durable: str, handler: Handler) -> None: ...
 
     @property
@@ -61,7 +65,7 @@ class MemoryBus:
     def __init__(self, service: str = "dossier", site: str = "local") -> None:
         self.source = Source(service=service, site=site)
         self.site = site
-        self.published: list[Envelope] = []
+        self.published: deque[Envelope] = deque(maxlen=1000)
         self._consumers: list[tuple[str, Handler]] = []
 
     async def start(self) -> None:
@@ -74,8 +78,19 @@ class MemoryBus:
     def connected(self) -> bool:
         return True
 
-    async def publish(self, kind: str, data: Any, *, entities: list[str], correlation: str | None) -> None:
-        await self.deliver(Envelope(source=self.source, kind=kind, data=data, entities=entities, correlation=correlation))
+    async def publish(
+        self,
+        kind: str,
+        data: Any,
+        *,
+        entities: list[str],
+        correlation: str | None,
+        eid: str | None = None,
+        at: datetime | None = None,
+    ) -> None:
+        env = Envelope(source=self.source, kind=kind, data=data, entities=entities, correlation=correlation)
+        env.id, env.time = eid or env.id, at or env.time
+        await self.deliver(env)
 
     async def deliver(self, env: Envelope) -> None:
         """Hand an envelope to every matching consumer, as if it had arrived from Relay."""
@@ -114,8 +129,20 @@ class RelayBus:
     def connected(self) -> bool:
         return bool(self.relay.connected)
 
-    async def publish(self, kind: str, data: Any, *, entities: list[str], correlation: str | None) -> None:
-        await self.relay.publish(kind, data, entities=entities, correlation=correlation)
+    async def publish(
+        self,
+        kind: str,
+        data: Any,
+        *,
+        entities: list[str],
+        correlation: str | None,
+        eid: str | None = None,
+        at: datetime | None = None,
+    ) -> None:
+        env = self.relay.envelope(kind, data, entities=entities, correlation=correlation)
+        # The outbox's own id, so that Relay keeps one that is sent again once, and when it happened, however late it is sent.
+        env.id, env.time = eid or env.id, at or env.time
+        await self.relay.publish_envelope(env)
 
     async def consume(self, pattern: str, durable: str, handler: Handler) -> None:
         await self.relay.consume(pattern, durable, handler)
@@ -124,8 +151,10 @@ class RelayBus:
 class Outbox:
     """Writes events beside the change they describe, and publishes them through the bus in order."""
 
-    def __init__(self, db: Database, bus: Bus, domain: str) -> None:
+    def __init__(self, db: Database, bus: Bus, domain: str, keep: timedelta = timedelta(days=30)) -> None:
         self.db = db
+        self.keep = keep
+        self._pruned: datetime | None = None
         self.bus = bus
         self.domain = domain
         db.script(EVENTS_DDL)
@@ -178,7 +207,14 @@ class Outbox:
         rows = self.db.query("SELECT * FROM dossier_events WHERE sent IS NULL ORDER BY seq LIMIT 500")
         for r in rows:
             try:
-                await self.bus.publish(r["kind"], loads(r["data"]), entities=loads(r["entities"]), correlation=r["correlation"])
+                await self.bus.publish(
+                    r["kind"],
+                    loads(r["data"]),
+                    entities=loads(r["entities"]),
+                    correlation=r["correlation"],
+                    eid=r["id"],
+                    at=parse_time(r["at"]),
+                )
             except (ValidationFailed, SubjectError) as e:  # will never succeed: park it, keep the rest moving
                 log.error("outbox: %s refused by Relay: %s", r["kind"], e)
                 self.db.execute("UPDATE dossier_events SET sent = ?, error = ? WHERE seq = ?", (iso(now()), str(e), r["seq"]))
@@ -195,7 +231,17 @@ class Outbox:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._wake.wait(), interval)
             self._wake.clear()
-            await self.flush()
+            try:
+                await self.flush()
+                self._prune()
+            except Exception:  # the store is busy or away: the events are still in it, and go the next time
+                log.exception("outbox: nothing sent this time")
+
+    def _prune(self) -> None:
+        """Once an hour, forget events that were sent longer ago than ``keep``."""
+        if self._pruned is None or now() - self._pruned > timedelta(hours=1):
+            self.db.execute("DELETE FROM dossier_events WHERE sent IS NOT NULL AND at < ?", (iso(now() - self.keep),))
+            self._pruned = now()
 
     def start(self) -> None:
         if self._task is None:

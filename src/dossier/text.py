@@ -110,14 +110,13 @@ def _plain(text: str, markdown: bool) -> list[_Section]:
 
 
 def _pictures(content: bytes, names: Names) -> tuple[list[_Section], int, list[str]]:
-    pages = scan.pictures(content)
     if not scan.can_read():
         raise CannotRead(scan.MISSING.format(1))
     out, problems = [_Section("", page=1, scan=True)], []
-    lines = {n: scan.parts(scan.rows(im), names.whole) for n, im in enumerate(pages, 1)}
+    lines = {n: scan.parts(scan.rows(im), names.whole) for n, im in enumerate(scan.pictures(content), 1)}
     for n in lines:
         problems += _scanned(lines, n, out, names)
-    return out, len(pages), problems
+    return out, len(lines), problems
 
 
 def _scanned(lines: dict[int, list[Any]], page: int, out: list[_Section], names: Names) -> list[str]:
@@ -167,45 +166,75 @@ def _like(text: str, other: Any) -> bool:
     return isinstance(other, list) and re.sub(r"\d+", "#", _text(other)) == re.sub(r"\d+", "#", text)
 
 
+@dataclass
+class _Line:
+    text: str
+    box: tuple[float, float, float, float]
+    place: tuple[int, str]  # what a header or a footer has the same on every page
+    sizes: Counter[float]  # how many letters it has of each size
+    bold: bool
+
+
+@dataclass
+class _Page:
+    number: int
+    picture: bool
+    lines: list[_Line]
+
+
+def _lines(p: Any) -> list[_Line]:
+    out = []
+    for ln in p.extract_text_lines(return_chars=True):
+        box = (ln["x0"] / p.width, ln["top"] / p.height, ln["x1"] / p.width, ln["bottom"] / p.height)
+        place = (round(ln["top"]), re.sub(r"\d+", "#", ln["text"]))
+        bold = all("bold" in c["fontname"].lower() for c in ln["chars"] if c["text"].strip())
+        out.append(_Line(ln["text"].strip(), box, place, Counter(c["size"] for c in ln["chars"]), bold))
+    return out
+
+
+def _middle(sizes: Counter[float]) -> float:
+    """The median size of the letters."""
+    return median(sizes.elements()) if sizes else 0
+
+
 def _pdf(content: bytes, names: Names) -> tuple[list[_Section], int, list[str]]:
     try:
         pdf = pdfplumber.open(io.BytesIO(content))
     except Exception as e:  # pdfminer raises many kinds for a file that is broken
         raise CannotRead(f"the file doesn't open as a PDF ({type(e).__name__})") from e
     with pdf:
-        pages: list[tuple[Any, list[dict[str, Any]]]] = [(p, p.extract_text_lines(return_chars=True)) for p in pdf.pages]
+        pages: list[_Page] = []
         problems, scans, coarse = [], {}, {}
-        for p, lines in pages:
-            if lines or not p.images:
-                problems += [BESIDE.format(p.page_number)] if lines and scan.is_picture(p) else []
+        for p in pdf.pages:  # one at a time, and only what is needed of it is kept: a page has thousands of letters
+            pages.append(page := _Page(p.page_number, scan.is_picture(p), _lines(p)))
+            if page.lines or not p.images:
+                problems += [BESIDE.format(p.page_number)] if page.lines and page.picture else []
             elif not scan.can_read():
                 problems.append(scan.MISSING.format(p.page_number))
             else:
                 picture, coarse[p.page_number] = scan.of_page(p)
                 scans[p.page_number] = scan.parts(scan.rows(picture), names.whole)
-        size = median([c["size"] for _, lines in pages for ln in lines for c in ln["chars"]] or [0])
-        margins = Counter((round(ln["top"]), re.sub(r"\d+", "#", ln["text"])) for _, lines in pages for ln in lines)
+            p.close()
+        size = _middle(sum((ln.sizes for page in pages for ln in page.lines), Counter()))
+        margins = Counter(ln.place for page in pages for ln in page.lines)
         out: list[_Section] = [_Section("", page=1)]
-        for page, lines in pages:
-            if page.page_number in scans:
-                rough = coarse[page.page_number]
-                problems += [*_scanned(scans, page.page_number, out, names), *([rough] if rough else [])]
-            elif lines and scan.is_picture(page) != out[-1].scan:
-                out.append(_Section("", page=page.page_number, scan=not out[-1].scan))
-            for ln in lines:
-                if len(pages) > 1 and margins[round(ln["top"]), re.sub(r"\d+", "#", ln["text"])] == len(pages):
+        for page in pages:
+            if page.number in scans:
+                rough = coarse[page.number]
+                problems += [*_scanned(scans, page.number, out, names), *([rough] if rough else [])]
+            elif page.lines and page.picture != out[-1].scan:
+                out.append(_Section("", page=page.number, scan=not out[-1].scan))
+            for ln in page.lines:
+                if len(pages) > 1 and margins[ln.place] == len(pages):
                     continue  # the same line on every page is a header or a footer
-                text = ln["text"].strip()
-                box = (ln["x0"] / page.width, ln["top"] / page.height, ln["x1"] / page.width, ln["bottom"] / page.height)
-                letters = median(c["size"] for c in ln["chars"])
+                text, box, letters = ln.text, ln.box, _middle(ln.sizes)
                 if letters < size * 0.9 and not 0.07 < box[1] < 0.93:
                     continue  # small print in the margin
                 larger = letters > size * 1.12
-                bold = all("bold" in c["fontname"].lower() for c in ln["chars"] if c["text"].strip())
-                if larger or (bold and NUMBERED.match(text)):
-                    out.append(_Section(text, page=page.page_number, box=box, scan=out[-1].scan))
+                if larger or (ln.bold and NUMBERED.match(text)):
+                    out.append(_Section(text, page=page.number, box=box, scan=out[-1].scan))
                 else:
                     if out[-1].box is None:
-                        out[-1].page, out[-1].box = page.page_number, box
-                    out[-1].add(text, page.page_number, box)
+                        out[-1].page, out[-1].box = page.number, box
+                    out[-1].add(text, page.number, box)
         return out, len(pages), problems

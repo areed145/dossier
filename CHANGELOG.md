@@ -22,4 +22,26 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
   show beside its own (areed145/relay#591).
 - Connections on drawings, compared with Lattice's relations and added there when a person accepts them.
 - The HTTP API, a read-only MCP server, events on Relay as `records.<site>.*`, a command line and a demo.
+- Files are read, and pages drawn, in a process of their own with a limit on memory and time (`memory_mb`, `seconds`). A file that takes too much is one that
+  can't be read, and no longer ends Dossier.
+- When more than half of a source's documents are missing at once, they count until a person says that they are gone (`GET /api/missing`). A document that
+  comes back is told as `records.document.back`.
+- A source can be looked at less often than the others (`every`).
 - A logo in the family of the other pieces, drawn by `branding/make_logo.py`.
+
+### Fixed
+
+- Many pages asked for at once no longer crash the PDF library, and a large manual or drawing no longer takes gigabytes.
+- One file, source or site that fails no longer stops the look at the others.
+- Lattice's copies and Sigint's limits are taken back when a source or a site is taken out of the setup, or a site moves to another namespace.
+- An older held version can't replace a newer one, and a look can't undo what a person decides while it runs.
+- A column of a database that isn't there is said, where SQLite answered with the column's name.
+- The outbox goes on after a database error, and sends each event with its own id and time.
+- Reading no longer waits while a large table is written.
+
+### Security
+
+- Without a token, only the computer Dossier runs on can reach it.
+- The web page runs no script but its own, whatever an address or a document has in it.
+- `GET /healthz` and `GET /readyz` no longer name sources or folders.
+- An agent can't settle a name by writing `Agent:` or a space before it.

@@ -7,7 +7,7 @@ from typing import Any, Literal, Self
 
 from pydantic import Field, field_validator, model_validator
 
-from .settings import Model
+from .settings import Model, parse_duration
 
 NameState = Literal["new", "matched", "waiting", "unknown", "not_a_thing"]
 ConnectionState = Literal["new", "known", "waiting", "accepted", "refused", "open_end"]
@@ -22,6 +22,29 @@ def _patterns(v: list[str]) -> list[str]:
         if compiled.match(""):
             raise ValueError(f"pattern {p!r} fits nothing at all, so it would fit everywhere")
     return v
+
+
+def glob(match: str) -> re.Pattern[str]:
+    """``*`` and ``?`` are anything within one folder's or file's name, and ``**`` is any folders."""
+    parts = []
+    for part in match.split("/"):
+        if part == "**":
+            parts.append("(?:[^/]+/)*")
+            continue
+        said = re.sub(r"\[!?[^\]]+\]|.", lambda m: _GLOB.get(m[0]) or (_one_of(m[0]) if len(m[0]) > 1 else re.escape(m[0])), part)
+        parts.append(said + "/")
+    pattern = "".join(parts)
+    try:
+        return re.compile(pattern.removesuffix("/") if not match.endswith("**") else pattern + "[^/]+", re.DOTALL)
+    except re.error as e:
+        raise ValueError(f"{match!r} isn't a pattern for files: {e}") from e
+
+
+_GLOB = {"*": "[^/]*", "?": "[^/]"}
+
+
+def _one_of(said: str) -> str:
+    return "[" + ("^/" if said[1] == "!" else "") + said[2 if said[1] == "!" else 1 : -1].replace("\\", "\\\\") + "]"
 
 
 # -- a site's setup -------------------------------------------------------------------------------------------------
@@ -104,13 +127,21 @@ class LimitRule(AboutRule):
 class DocumentRule(Model):
     """What to do with some files of a folder."""
 
-    match: str = Field(description="Which files, such as drawings/*.pdf")
+    match: str = Field(description="Which files, such as drawings/*.pdf, or **/*.pdf for those in every folder below")
     type: str = Field(description="What people call such a document: drawing, procedure, manual")
     reader: dict[str, Any] = Field(description="The reader that turns it into facts, as {type: text}, with its options")
     copies: list[CopyRule] = Field(default_factory=list, description="What Lattice gets a copy of")
     limits: list[LimitRule] = Field(
         default_factory=list, description="Which values are limits, for Sigint to compare with its own"
     )
+
+    @field_validator("match")
+    @classmethod
+    def _below(cls, v: str) -> str:
+        if not v or v.startswith(("/", "~")) or "\\" in v or ".." in v.split("/"):
+            raise ValueError(f"{v!r} has to be files below the source's own folder, such as drawings/*.pdf")
+        glob(v)
+        return v
 
 
 class TableRule(Model):
@@ -135,8 +166,16 @@ class SourceRule(Model):
     name: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]*$")
     type: str = Field(description="A plug-in of dossier.sources: folder or database")
     at: str = Field(description="The folder or database, by its name in this node's config file")
+    every: str | None = Field(None, description="How often to look at it, when that is less often than the node looks")
     documents: list[DocumentRule] = Field(default_factory=list)
     tables: list[TableRule] = Field(default_factory=list)
+
+    @field_validator("every")
+    @classmethod
+    def _duration(cls, v: str | None) -> str | None:
+        if v is not None:
+            parse_duration(v)
+        return v
 
 
 class ConnectionRule(Model):
@@ -217,6 +256,15 @@ class Document(Model):
     updated: str
 
 
+class Missing(Model):
+    """The documents that a source had and has no longer, when they are most of what it had: more like a disk that isn't there."""
+
+    site: str
+    source: str
+    documents: list[Document]
+    had: int = Field(description="How many it had")
+
+
 class Version(Model):
     """A document as it was at one time."""
 
@@ -225,7 +273,7 @@ class Version(Model):
     number: int
     sha256: str
     media: str
-    state: Literal["current", "former", "held", "refused", "failed"]
+    state: Literal["current", "former", "held", "passed_over", "refused", "failed"]
     pages: int = 0
     facts: int = 0
     problems: list[str] = Field(default_factory=list)

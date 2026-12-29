@@ -13,7 +13,7 @@ from dossier.config import Config
 from dossier.lattice import LatticeRefused
 from dossier.models import Setup
 from dossier.service import Conflict
-from dossier.sources import SourceAway, build_source
+from dossier.sources import build_source
 
 KINDS = {k["kind"]: k for k in yaml.safe_load((Path(__file__).parents[1] / "examples/kinds/records.yaml").read_text())["kinds"]}
 
@@ -200,8 +200,8 @@ def test_a_table_with_too_many_rows_or_missing_is_not_read(svc):
     [item] = build_source(rule, svc.cfg).items()
     assert item.content is None and "more than 1 rows" in item.problem
     rule.tables[0].table = "nothing"
-    with pytest.raises(SourceAway):
-        list(build_source(rule, svc.cfg).items())
+    [item] = build_source(rule, svc.cfg).items()
+    assert item.content is None and "the table can't be read" in item.problem
 
 
 async def test_a_large_file_or_a_way_out_of_the_folder_is_not_read(svc, tmp_path):
@@ -249,6 +249,8 @@ async def test_every_event_fits_its_kind(svc, tmp_path):
     path.write_bytes(b"\xff")
     await svc.look()
     path.unlink()
+    await svc.look()
+    path.write_text("# Back\nShut W-101.\n")
     await svc.look()
     await svc.decide_name(name(svc, "SWD PUMP").id, "lt-SWD-P", "Sam")
     for yes in (True, False):

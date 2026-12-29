@@ -117,8 +117,8 @@ def sample_setup() -> Setup:
     return Setup.model_validate(spec | {"namespace": "field", "exercise": True})
 
 
-def sample_service(folder: Path, store: str = "memory", lattice: FakeLattice | None = None) -> DossierService:
-    """A service with the sample's files copied into ``folder``, and its site not set up yet."""
+def sample_service(folder: Path, store: str = "memory", lattice: FakeLattice | None = None, **options: Any) -> DossierService:
+    """A service with the sample's files copied into ``folder``, and its site not set up yet. ``options`` are the node's."""
     with as_file(files("dossier").joinpath("sample")) as sample:
         for f in sample.rglob("*"):
             if f.is_file():
@@ -135,6 +135,7 @@ def sample_service(folder: Path, store: str = "memory", lattice: FakeLattice | N
         folders={"northfield": str(folder / "documents")},
         databases={"northfield-cmms": f"sqlite:///{folder}/cmms.db"},
         lattice=LatticeLink(url="http://lattice.demo"),
+        **options,
     )
     return DossierService(
         cfg, Database(store), make_bus(cfg), Lattice(cfg.lattice, httpx.MockTransport(lattice or FakeLattice()))

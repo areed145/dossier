@@ -17,6 +17,7 @@ from importlib.util import find_spec
 from statistics import mean, median
 from typing import Any
 
+import pdfplumber
 from PIL import Image, ImageOps, ImageSequence
 
 from .models import Spot
@@ -26,6 +27,8 @@ DPI = 200
 SIDE = 2400  # pixels read at once: a page of A4, and a larger sheet in tiles
 OVERLAP = 200
 LARGEST = 80_000_000  # pixels of a sheet: A0 at the resolution above has 62 million
+SHOWN = 130  # dots per inch of a page to look at
+MOST_SHOWN = 30_000_000  # its pixels: an A0 sheet has 28 million
 COARSE = 140  # dots per inch below which names are often missed
 MISSING = "page {} is a picture: reading it needs the extra ops-dossier[scan]"
 READ = "page {} is a picture, and its text was recognized: look at the page before you rely on a name or a number"
@@ -75,19 +78,43 @@ def is_picture(page: Any) -> bool:
 
 def of_page(page: Any) -> tuple[Image.Image, str | None]:
     """A page of a PDF as a picture, and what is wrong with it."""
-    dpi = min(DPI, math.sqrt(LARGEST / (float(page.width) * float(page.height))) * 72)
+    dpi = _dots(page, DPI, LARGEST)
     own = [i["srcsize"][0] / max(i["x1"] - i["x0"], 1) * 72 for i in page.images]
     coarse = f"page {page.page_number} was scanned at about {max(own):.0f} dots per inch: names are often missed below {COARSE}"
     return page.to_image(resolution=dpi).original, coarse if own and max(own) < COARSE else None
 
 
-def pictures(content: bytes) -> list[Image.Image]:
-    """The pages of a picture file. A fax can have several."""
+def _dots(page: Any, wanted: float, most: int) -> float:
+    """Dots per inch for a page, fewer than wanted where it would have more than ``most`` pixels."""
+    return min(wanted, math.sqrt(most / max(float(page.width) * float(page.height), 1)) * 72)
+
+
+def pictures(content: bytes, only: int | None = None) -> Iterator[Image.Image]:
+    """The pages of a picture file, one at a time: a small file can have many large ones. A fax can have several."""
     try:
         with Image.open(io.BytesIO(content)) as im:
-            return [ImageOps.exif_transpose(f.copy()).convert("RGB") for f in ImageSequence.Iterator(im)]
+            for n, f in enumerate(ImageSequence.Iterator(im), 1):
+                if only not in (None, n):
+                    continue
+                if f.width * f.height > LARGEST:
+                    raise CannotRead(f"page {n} has {f.width * f.height:,} pixels, and at most {LARGEST:,} are read")
+                yield ImageOps.exif_transpose(f).convert("RGB")
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as e:
         raise CannotRead(f"the picture doesn't open ({type(e).__name__})") from e
+
+
+def shown(content: bytes, media: str, page: int) -> bytes:
+    """One page as a PNG, to look at."""
+    out = io.BytesIO()
+    if media != "application/pdf":
+        im = next(pictures(content, only=page))
+        im.thumbnail((2000, 2000))
+        im.save(out, format="PNG")
+        return out.getvalue()
+    with pdfplumber.open(io.BytesIO(content)) as pdf:
+        p = pdf.pages[page - 1]
+        p.to_image(resolution=_dots(p, SHOWN, MOST_SHOWN)).original.save(out, format="PNG")
+    return out.getvalue()
 
 
 def rows(page: Image.Image) -> list[list[Piece]]:

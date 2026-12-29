@@ -7,6 +7,7 @@ dialect's auto-increment primary key.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import sqlite3
 import threading
@@ -45,21 +46,30 @@ class Database:
         url = url or "memory"
         self.url = url
         self._lock = threading.RLock()
-        self._conn: Any
+        self._holder: int | None = None  # the thread whose transaction is open
+        self._reading = threading.Lock()
+        self._depth = 0
         if url.startswith(("postgres://", "postgresql://")):
-            import psycopg
-
             self.dialect = "postgres"
-            self._conn = psycopg.connect(url, autocommit=False)
         else:
             self.dialect = "sqlite"
             path = ":memory:" if url == "memory" else url.removeprefix("sqlite:///")
             if path != ":memory:":
                 Path(path).parent.mkdir(parents=True, exist_ok=True)
-            self._conn = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
-            self._conn.execute("PRAGMA journal_mode=WAL")
-            self._conn.execute("PRAGMA foreign_keys=ON")
-        self._depth = 0
+            self.path = path
+        self._conn: Any = self._open()
+        # Reading has a connection of its own, so that nobody waits for a large document to be written.
+        self._reader: Any = None if self.dialect == "sqlite" and self.path == ":memory:" else self._open(reading=True)
+
+    def _open(self, reading: bool = False) -> Any:
+        if self.dialect == "postgres":
+            import psycopg
+
+            return psycopg.connect(self.url, autocommit=reading)
+        conn = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None, timeout=30)
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA foreign_keys=ON")
+        return conn
 
     def _sql(self, sql: str) -> str:
         return sql.replace("?", "%s") if self.dialect == "postgres" else sql
@@ -75,21 +85,30 @@ class Database:
     def transaction(self) -> Iterator[Any]:
         """One transaction; nested calls join the outer one."""
         with self._lock:
-            cur = self._conn.cursor()
             outer = self._depth == 0
+            if outer and self.dialect == "postgres" and self._conn.closed:  # the server was started again since
+                self._conn = self._open()
+            cur = self._conn.cursor()
             if outer and self.dialect == "sqlite":
                 cur.execute("BEGIN")
             self._depth += 1
+            self._holder = threading.get_ident()
             try:
                 yield cur
             except BaseException:
-                self._depth -= 1
+                self._leave()
                 if outer:
-                    self._conn.rollback()
+                    with contextlib.suppress(Exception):  # a connection that is gone has nothing to take back
+                        self._conn.rollback()
                 raise
-            self._depth -= 1
+            self._leave()
             if outer:
                 self._conn.commit()
+
+    def _leave(self) -> None:
+        self._depth -= 1
+        if not self._depth:
+            self._holder = None
 
     def migrate(self) -> None:
         """Apply the numbered files in ``migrations/`` that this store hasn't had, in order."""
@@ -106,16 +125,32 @@ class Database:
             cur.execute(self._sql(sql), tuple(params))
             return int(cur.rowcount or 0)
 
+    def many(self, sql: str, rows: Sequence[Sequence[Any]]) -> None:
+        """The same for each row, in one go."""
+        if rows:
+            with self.transaction() as cur:
+                cur.executemany(self._sql(sql), rows)
+
     def query(self, sql: str, params: Sequence[Any] = ()) -> list[dict[str, Any]]:
-        with self.transaction() as cur:
-            cur.execute(self._sql(sql), tuple(params))
-            cols = [d[0] for d in cur.description or ()]
-            return [dict(zip(cols, row, strict=True)) for row in cur.fetchall()]
+        if self._reader is None or self._holder == threading.get_ident():  # what it has written itself is only there
+            with self.transaction() as cur:
+                return self._rows(cur, sql, params)
+        with self._reading:
+            if self.dialect == "postgres" and self._reader.closed:
+                self._reader = self._open(reading=True)
+            return self._rows(self._reader.cursor(), sql, params)
+
+    def _rows(self, cur: Any, sql: str, params: Sequence[Any]) -> list[dict[str, Any]]:
+        cur.execute(self._sql(sql), tuple(params))
+        cols = [d[0] for d in cur.description or ()]
+        return [dict(zip(cols, row, strict=True)) for row in cur.fetchall()]
 
     def one(self, sql: str, params: Sequence[Any] = ()) -> dict[str, Any] | None:
         rows = self.query(sql, params)
         return rows[0] if rows else None
 
     def close(self) -> None:
-        with self._lock:
+        with self._lock, self._reading:
             self._conn.close()
+            if self._reader is not None:
+                self._reader.close()

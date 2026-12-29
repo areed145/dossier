@@ -53,6 +53,10 @@ class VersionDecision(BaseModel):
     by: str = Field(description="The person who says so")
 
 
+class GoneDecision(BaseModel):
+    by: str = Field(description="The person who says so")
+
+
 def build_service(cfg: Config) -> DossierService:
     return DossierService(cfg, Database(cfg.store), make_bus(cfg))
 
@@ -78,7 +82,7 @@ def create_app(cfg: Config, service: DossierService | None = None, *, start: boo
     )
     app.state.service = svc
     g = guard(cfg.http.token)
-    mount_basics(app, lambda: {"ok": True, "site": cfg.site, "away": svc.away})
+    mount_basics(app, lambda: {"ok": True, "site": cfg.site, "away": len(svc.away)})
 
     async def say(request: Request, e: Exception) -> JSONResponse:
         status = next(code for kind, code in STATUS.items() if isinstance(e, kind))
@@ -93,25 +97,30 @@ def create_app(cfg: Config, service: DossierService | None = None, *, start: boo
 
     @app.get("/readyz", include_in_schema=False)
     async def ready() -> JSONResponse:
-        checks = {"relay": svc.bus.connected, **{k: False for k in svc.away}}
+        """Which source it is, and why, is in ``/api/info``, which needs the token."""
+        checks = {
+            "relay": svc.bus.connected,
+            "lattice": "lattice" not in svc.away,
+            "sources": not (svc.away.keys() - {"lattice"}),
+        }
         ok = all(checks.values())
         return JSONResponse({"detail": "ready" if ok else "not ready", "checks": checks}, status_code=200 if ok else 503)
 
     @app.get("/api/info", dependencies=g, summary="What this node is")
-    async def info() -> dict[str, Any]:
+    def info() -> dict[str, Any]:
         return svc.info() | {"version": __version__}
 
     @app.get("/api/projects", dependencies=g, summary="The projects Dossier reads for")
-    async def projects() -> list[dict[str, Any]]:
+    def projects() -> list[dict[str, Any]]:
         return svc.projects()
 
     # -- setups ------------------------------------------------------------------------------------------------------
     @app.get("/api/setups", dependencies=g, summary="What each site has Dossier read")
-    async def setups() -> list[dict[str, Any]]:
+    def setups() -> list[dict[str, Any]]:
         return svc.store.setup_rows()
 
     @app.get("/api/setups/{site}", dependencies=g, summary="What one site has Dossier read")
-    async def setup(site: str) -> dict[str, Any]:
+    def setup(site: str) -> dict[str, Any]:
         found = next((s for s in svc.store.setup_rows() if s["site"] == site), None)
         if found is None:
             raise HTTPException(404, f"no setup for {site}")
@@ -131,26 +140,38 @@ def create_app(cfg: Config, service: DossierService | None = None, *, start: boo
     async def look(site: str | None = None) -> dict[str, Any]:
         return await svc.look(site)
 
+    @app.get("/api/missing", dependencies=g, summary="What sources no longer have, when it is most of it")
+    async def missing(project: Project = None) -> dict[str, Any]:
+        """More than half of a source's documents at once is more like a disk that isn't there, so they aren't taken as gone until
+        a person says so. When they are back, they are no longer missing."""
+        sites = svc.sites_of(project)
+        rows = [m for m in svc.missing.values() if sites is None or m.site in sites]
+        return {"items": [m.model_dump(mode="json") for m in rows], "total": len(rows)}
+
+    @app.post("/api/missing/{site}/{source}/decide", dependencies=g, summary="Say that they are gone")
+    async def let_go(site: str, source: str, body: GoneDecision) -> dict[str, Any]:
+        return (await svc.let_go(site, source, body.by)).model_dump(mode="json")
+
     # -- documents ---------------------------------------------------------------------------------------------------
     @app.get("/api/documents", dependencies=g, summary="Every document and table")
-    async def documents(
+    def documents(
         q: str | None = None, type: str | None = None, project: Project = None, limit: Limit = 100, offset: Offset = 0
     ) -> dict[str, Any]:
         rows = svc.store.documents(svc.sites_of(project), type, q)
         return {"items": [d.model_dump(mode="json") for d in rows[offset : offset + limit]], "total": len(rows)}
 
     @app.get("/api/documents/{document_id}", dependencies=g, summary="One document with its versions")
-    async def document(document_id: str) -> dict[str, Any]:
+    def document(document_id: str) -> dict[str, Any]:
         doc = svc.store.document(document_id)
         return doc.model_dump(mode="json") | {"versions": [v.model_dump(mode="json") for v in svc.store.versions(doc.id)]}
 
     @app.get("/api/documents/{document_id}/changes", dependencies=g, summary="What the newest version says that the last didn't")
-    async def changes(document_id: str) -> dict[str, Any]:
+    def changes(document_id: str) -> dict[str, Any]:
         got = svc.changes(document_id)
         return got | {k: [f.model_dump(mode="json") for f in got[k]] for k in ("added", "gone")}
 
     @app.get("/api/versions/{version_id}/file", dependencies=g, summary="The version itself, as it came")
-    async def file(version_id: str) -> Response:
+    def file(version_id: str) -> Response:
         v = svc.store.version(version_id)
         # Never shown as a page of this address: a document can have a script in it.
         headers = {"Content-Disposition": "attachment", "X-Content-Type-Options": "nosniff"}
@@ -166,7 +187,7 @@ def create_app(cfg: Config, service: DossierService | None = None, *, start: boo
 
     # -- facts -------------------------------------------------------------------------------------------------------
     @app.get("/api/facts", dependencies=g, summary="What documents say")
-    async def facts(
+    def facts(
         q: str | None = None,
         entity: Annotated[str | None, Query(description="Only about this thing, by its Lattice id")] = None,
         document: str | None = None,
@@ -196,7 +217,7 @@ def create_app(cfg: Config, service: DossierService | None = None, *, start: boo
         return {"items": [f.model_dump(mode="json") for f in rows], "total": total}
 
     @app.get("/api/facts/{fact_id}", dependencies=g, summary="One fact")
-    async def fact(fact_id: str) -> dict[str, Any]:
+    def fact(fact_id: str) -> dict[str, Any]:
         return svc.fact(fact_id).model_dump(mode="json")
 
     @app.get("/api/limits", dependencies=g, summary="The limits that documents give")
@@ -225,7 +246,7 @@ def create_app(cfg: Config, service: DossierService | None = None, *, start: boo
 
     # -- what a person decides ---------------------------------------------------------------------------------------
     @app.get("/api/names", dependencies=g, summary="Names in documents, and which thing each is")
-    async def names(
+    def names(
         state: States = None, document: str | None = None, project: Project = None, limit: Limit = 100, offset: Offset = 0
     ) -> dict[str, Any]:
         """``state=waiting`` has those that need a person."""
@@ -237,7 +258,7 @@ def create_app(cfg: Config, service: DossierService | None = None, *, start: boo
         return (await svc.decide_name(name_id, body.entity, body.by, body.why)).model_dump(mode="json")
 
     @app.get("/api/connections", dependencies=g, summary="What drawings join, and whether Lattice has it")
-    async def connections(
+    def connections(
         state: States = None, document: str | None = None, project: Project = None, limit: Limit = 100, offset: Offset = 0
     ) -> dict[str, Any]:
         rows = svc.store.connections(svc.sites_of(project), state or (), document)
