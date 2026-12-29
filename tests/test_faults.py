@@ -490,6 +490,9 @@ async def test_a_setup_that_this_release_does_not_take_stops_only_its_site(svc):
     moved = Setup.model_validate(good.stored() | {"namespace": "elsewhere"})
     with pytest.raises(ValueError, match="take the site down first"):
         svc.set_up("northfield", moved, "Sam")
+    svc.take_down("harbor", "Sam")
+    with pytest.raises(ValueError, match="only one of them is an exercise"):
+        svc.set_up("harbor", Setup.model_validate(good.stored() | {"exercise": not good.exercise}), "Sam")
     svc.set_up("northfield", good, "Sam")
     assert not (await svc.look())["away"]
     svc.db.execute("UPDATE dossier_setups SET body = REPLACE(body, 'procedures/', './') WHERE site = 'northfield'")

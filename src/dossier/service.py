@@ -130,7 +130,8 @@ class DossierService:
             except (LookupError, TypeError) as e:  # a plug-in that isn't installed, or an option it doesn't take
                 raise ValueError(f"source {s.name!r}: {e.args[0] if e.args else e}") from e
         old = self.store.setups()
-        others = {s.namespace: name for name, s in old.items() if name != site and s.exercise != setup.exercise}
+        stored = ((r["site"], r["setup"]) for r in self.store.setup_rows())  # also those that this release doesn't take
+        others = {s["namespace"]: name for name, s in stored if name != site and s.get("exercise", False) != setup.exercise}
         if other := others.get(setup.namespace):
             raise ValueError(f"{site} and {other} share the namespace {setup.namespace}, and only one of them is an exercise")
         had = old.get(site)
