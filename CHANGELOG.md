@@ -11,6 +11,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - Names in facts matched with things in Lattice, and a page where a person settles what is unsure.
 - Map files, as GeoJSON or zipped shapefiles in any coordinate system. The shape of a matched thing goes to Lattice, and every map is a layer at
   `GET /api/layers` for Conn to draw (areed145/relay#586).
+- The roadmap says that Dossier runs at the lake house for the two exercise sites (areed145/relay#708).
 - Excel and CSV files, one fact for each row, with the sheet and the row it is from (areed145/relay#608).
 - Word files, by their headings, with the step numbers that Word shows and their tables row by row (areed145/relay#609).
 - Scanned pages and pictures, recognized on the same computer by RapidOCR (the extra `scan`). What comes from a picture says so in its place, and a scanned
