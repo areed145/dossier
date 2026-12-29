@@ -1,0 +1,18 @@
+# Dossier's own file at the lake. Which of these a site reads, and what for, is in the site's setup.
+site: lake
+folders:                                     # below DOCUMENTS, which Dossier can only read
+  northfield: /documents/northfield/documents
+  northfield-maps: /documents/northfield/gis
+  harbor: /documents/harbor/documents
+  harbor-maps: /documents/harbor/gis
+  home: /documents/home
+databases:
+  northfield-cmms: sqlite:////documents/northfield/cmms.db
+  harbor-facilities: sqlite:////documents/harbor/facilities.db
+lattice: {url: "http://host.docker.internal:8095", token: "${LATTICE_TOKEN}"}
+http: {token: "${DOSSIER_TOKEN}"}
+every: 1h                                    # papers change seldom. POST /api/look looks at once
+keep: 5
+memory_mb: 700                               # for one file, below the container's own limit. 3000 with `scan`
+# Relay joins later, once its hub has the domain `records`. Until then Dossier runs without it.
+# relay: {enabled: true}
