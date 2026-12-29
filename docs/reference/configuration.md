@@ -14,8 +14,8 @@ One YAML file per node (`--config` or `$DOSSIER_CONFIG`), then `DOSSIER_*` envir
 | `keep` | 10 | How many versions of each document to keep |
 | `keep_events` | `30d` | How long an event that was sent to Relay stays in Dossier's outbox |
 | `largest` | 50000000 | A file with more bytes isn't read |
-| `memory_mb` | 3000 | Reading one file may take this much memory. A scan of A4 takes 1400, one of a large drawing 2000, and other files a few hundred. `0` reads in Dossier's own process, with no limit |
-| `seconds` | 3600 | Reading one file may take this long |
+| `memory_mb` | 3000 | Reading one file may take this much memory. A scan of A4 takes 1400, one of a large drawing up to 2700, and other files a few hundred. `0` reads in Dossier's own process, with no limit |
+| `seconds` | 3600 | Reading one file may take this long. The others wait for it |
 | `lattice` | none | `{url, token, timeout, source}`. Without it every name waits. `source` is `dossier`: what a record source called `cmms` says is `dossier.cmms` in Lattice |
 | `http` | port 8106 | `{host, port, token}`. Without a token, only the computer it runs on can reach it, whatever `host` says |
 | `relay` | off | `{enabled, kinds}` |

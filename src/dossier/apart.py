@@ -27,6 +27,10 @@ MB = 1_000_000
 MOST = 200_000  # facts of one version
 
 
+class Ended(CannotRead):
+    """The process ended while it was at it. The file can be why, and so can a computer that ran out of memory."""
+
+
 class Stopped(Exception):
     """Dossier is stopping, so this wasn't done. It says nothing about the file."""
 
@@ -91,9 +95,7 @@ class Apart:
                 self._end()
                 if self._stopped:
                     raise Stopped from e
-                raise CannotRead(
-                    f"reading it ended the reader: it may need more than {self.memory_mb:,} MB, or be damaged"
-                ) from e
+                raise Ended(f"reading it ended the reader: it may need more than {self.memory_mb:,} MB, or be damaged") from e
             if isinstance(got, MemoryError):
                 self._end()
                 raise CannotRead(f"it needs more than the {self.memory_mb:,} MB that this node allows")
@@ -122,6 +124,9 @@ class Apart:
         self._process = ctx.Process(target=_work, args=(theirs, self.memory_mb), name="dossier-reader", daemon=True)
         self._process.start()
         theirs.close()
+        if self._stopped:  # while it was starting
+            self._end()
+            raise Stopped
 
     def _end(self) -> None:
         if self._process is not None:

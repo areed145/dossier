@@ -97,13 +97,15 @@ class Folder:
         for e in entries:
             key = below + e.name.encode("utf-8", "backslashreplace").decode()  # a name can have bytes that are no text
             try:
+                ways = [d for d in self.deep if d is None or d.fullmatch(key)]
                 if e.is_symlink():
+                    ways = [d for d in ways if d is not None]  # `**` follows no links, or it could go round for ever
                     to = Path(e.path).resolve()
                     if not to.is_relative_to(root) or folder.resolve().is_relative_to(to):
                         continue
                 if e.is_file():
                     yield Path(e.path), key
-                elif e.is_dir() and any(d is None or d.fullmatch(key) for d in self.deep):
+                elif e.is_dir() and ways:
                     yield from self._files(Path(e.path), key + "/", root)
             except (OSError, RuntimeError):  # a link in a circle, or a name that went as this looked
                 continue

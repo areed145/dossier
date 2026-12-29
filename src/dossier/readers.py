@@ -63,6 +63,7 @@ def clean(read: Read) -> None:
     read.problems = [_plain(p) for p in read.problems]
     for f in read.facts:
         f.text, f.data = _plain(f.text), _plain(f.data)
+        f.spot = f.spot.model_copy(update=_plain(f.spot.model_dump(include={"heading", "row", "feature"})))
         for n in f.names:
             n.text = _plain(n.text)
         f.names = [n for n in f.names if n.text]

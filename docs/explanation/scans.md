@@ -39,4 +39,4 @@ A page that some scanner already put text behind is read from that text, and mar
 ## What it takes
 
 About 5 seconds for a page of A4, three times that for one on its side, and a minute for a sheet of A1, once for each version of a
-document. It uses two processor cores and up to 2 GB of memory while it reads, one page at a time. Other new documents wait.
+document. It uses two processor cores and up to 2.7 GB of memory while it reads, one page at a time. Other new documents wait.

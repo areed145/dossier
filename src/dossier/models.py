@@ -44,7 +44,12 @@ _GLOB = {"*": "[^/]*", "?": "[^/]"}
 
 
 def _one_of(said: str) -> str:
-    return "[" + ("^/" if said[1] == "!" else "") + said[2 if said[1] == "!" else 1 : -1].replace("\\", "\\\\") + "]"
+    return (
+        "["
+        + ("^/" if said[1] == "!" else "")
+        + said[2 if said[1] == "!" else 1 : -1].replace("\\", "\\\\").replace("[", "\\[")
+        + "]"
+    )
 
 
 # -- a site's setup -------------------------------------------------------------------------------------------------
@@ -140,6 +145,8 @@ class DocumentRule(Model):
     def _below(cls, v: str) -> str:
         if not v or v.startswith(("/", "~")) or "\\" in v or ".." in v.split("/"):
             raise ValueError(f"{v!r} has to be files below the source's own folder, such as drawings/*.pdf")
+        if {"", "."} & set(v.split("/")):
+            raise ValueError(f"{v!r} has an empty part, or one that is only a dot: leave it out")
         glob(v)
         return v
 

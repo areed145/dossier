@@ -356,3 +356,108 @@ def test_without_a_token_only_this_computer_is_served(monkeypatch, tmp_path):
     monkeypatch.setenv("DOSSIER_TOKEN", "t")
     cli.main(["serve"])
     assert seen["host"] == "0.0.0.0"
+
+
+# -- found when the fixes were reviewed ------------------------------------------------------------------------------
+async def test_a_source_left_out_during_a_look_stays_gone(svc, monkeypatch):
+    await svc.look()
+    real, done = svc._source, []
+
+    def slow(site, setup, rule):
+        got = real(site, setup, rule)
+        if rule.name == "documents" and not done:
+            done.append(1)
+            change(svc, cmms=None)
+        return got
+
+    monkeypatch.setattr(svc, "_source", slow)
+    await svc.look()
+    assert done and all(d.gone == (d.source == "cmms") for d in svc.store.documents())
+
+
+async def test_a_site_that_moves_at_once_has_its_copies_moved(svc, monkeypatch):
+    tables = svc.store.setups()["northfield"].stored()["sources"][1]["tables"]
+    tables[0]["copies"] = [{"thing": "equipment", "take": {"last_order": "number"}}]
+    change(svc, cmms={"tables": tables})
+    await svc.look()
+    calls, real = [], svc.lattice._call
+
+    async def call(method, path, **kw):
+        if "/records" in path:
+            calls.append((method, path.split("/")[3]))
+        return await real(method, path, **kw)
+
+    monkeypatch.setattr(svc.lattice, "_call", call)
+    had, setup = svc.store.told("northfield"), svc.store.setups()["northfield"].stored()
+    svc.take_down("northfield", "Sam")
+    svc.set_up("northfield", Setup.model_validate(setup | {"namespace": "elsewhere"}), "Sam")
+    await svc.look()
+    assert calls.count(("DELETE", "field")) == len(had) > 0 and calls[-1] == ("POST", "elsewhere")
+    assert {ns for _, ns in svc.store.told("northfield").values()} == {"elsewhere"}
+
+
+async def test_a_reader_that_ended_once_is_tried_again(svc, tmp_path, monkeypatch):
+    from dossier.apart import Ended
+
+    write(tmp_path, "# One\nW-101\n")
+    real, fails = svc._read_apart.do, [2]
+
+    def do(what, reader, content, *a):
+        if content.startswith(b"# One") and fails[0]:
+            fails[0] -= 1
+            raise Ended("it ended")
+        return real(what, reader, content, *a)
+
+    monkeypatch.setattr(svc._read_apart, "do", do)
+    for _ in range(2):  # it is said, and tried again
+        await svc.look()
+        assert "tried again" in note(svc).problem and not note(svc).current
+    await svc.look()
+    assert note(svc).problem is None and note(svc).current
+    write(tmp_path, "# One\nW-102\n")
+    fails[0] = 9
+    for _ in range(5):
+        await svc.look()
+    assert fails[0] == 6 and svc.store.versions(note(svc).id)[0].state == "failed"
+
+
+async def test_linked_folders_are_not_walked_round(svc, tmp_path):
+    root = tmp_path / "documents"
+    for a, b in (("one", "two"), ("two", "one")):
+        (root / a).mkdir()
+        (root / a / f"{a}.md").write_text("# X\nW-101\n")
+        (root / a / "other").symlink_to(root / b)
+    rule = svc.store.setups()["northfield"].sources[0].model_copy(deep=True)
+    rule.documents = [DocumentRule(match="**/*.md", type="x", reader={"type": "text"})]
+    keys = [i.key for i in build_source(rule, svc.cfg).items() if i.key.startswith(("one", "two"))]
+    assert keys == ["one/one.md", "two/two.md"]
+    rule.documents[0].match = "one/other/*.md"
+    assert [i.key for i in build_source(rule, svc.cfg).items()] == ["one/other/two.md"]
+
+
+async def test_a_new_setup_or_a_disk_that_was_away_is_not_made_to_wait(svc, tmp_path):
+    change(svc, documents={"every": "1d"})
+    (tmp_path / "documents").rename(tmp_path / "away")
+    assert (await svc.look(due=True))["away"]
+    (tmp_path / "away").rename(tmp_path / "documents")
+    assert (await svc.look(due=True))["read"] >= 1
+    setup = svc.store.setups()["northfield"]
+    svc.take_down("northfield", "Sam")
+    svc.set_up("northfield", setup, "Sam")
+    await svc.look(due=True)
+    assert not any(d.gone for d in svc.store.documents())
+
+
+@pytest.mark.parametrize("match", ["./*.md", "docs//*.md", "docs/", "a/./b"])
+def test_a_rule_with_an_empty_part_is_refused(match):
+    with pytest.raises(ValueError, match="leave it out"):
+        DocumentRule(match=match, type="x", reader={"type": "text"})
+
+
+def test_where_a_fact_is_has_no_half_characters():
+    from dossier.models import Spot
+    from dossier.readers import Found, Read, clean
+
+    read = Read([Found("feature", "x", Spot(feature="a\ud800"))])
+    clean(read)
+    assert read.facts[0].spot.feature == "a?"

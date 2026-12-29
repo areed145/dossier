@@ -174,8 +174,10 @@ class Store:
         self.db.execute("UPDATE dossier_versions SET state = ?, by = COALESCE(?, by) WHERE id = ?", (state, by, version_id))
 
     def make_current(self, doc: Document, version_id: str, by: str | None = None) -> None:
-        if doc.current and doc.current != version_id:
-            self.set_version(doc.current, "former")
+        self.db.execute(
+            "UPDATE dossier_versions SET state = 'former' WHERE document_id = ? AND state = 'current' AND id <> ?",
+            (doc.id, version_id),
+        )
         self.set_version(version_id, "current", by)
         self.db.execute(  # what waited for a person is older than what is said now
             "UPDATE dossier_versions SET state = 'passed_over' WHERE document_id = ? AND state = 'held' AND number < "
