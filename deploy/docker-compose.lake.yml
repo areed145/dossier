@@ -19,6 +19,7 @@ services:
     mem_limit: ${MEMORY:-1g}                 # the rest of the pieces share 4 GB with it. Past this, a file isn't read
     memswap_limit: ${MEMORY:-1g}
     cpus: 1
+    pids_limit: 200
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]
