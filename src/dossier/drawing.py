@@ -111,7 +111,7 @@ class _Line:
 class DrawingReader:
     @property
     def version(self) -> str:
-        return "2, with scans" if scan.can_read() else "2"  # so that scans are read once the extra is there
+        return "3, with scans" if scan.can_read() else "3"  # so that scans are read once the extra is there
 
     def __init__(
         self, through: list[str] | None = None, instruments: list[str] | None = None, lines: list[str] | None = None
@@ -133,7 +133,10 @@ class DrawingReader:
         with pdf:
             for page in pdf.pages:
                 out.pages += 1
-                if page.chars:
+                size = (float(page.width), float(page.height))
+                if page.chars and scan.is_picture(page) and not (page.lines or page.curves):  # and not drawn over a picture
+                    self._scanned(scan.behind(page), page.page_number, size, names, out, scan.BESIDE)
+                elif page.chars:
                     self._page(page, names, out)
                 elif not page.images:
                     out.problems.append(f"page {page.page_number} has no text")
@@ -141,7 +144,7 @@ class DrawingReader:
                     out.problems.append(scan.MISSING.format(page.page_number))
                 else:
                     picture, coarse = scan.of_page(page)
-                    self._scanned(picture, page.page_number, (float(page.width), float(page.height)), names, out)
+                    self._scanned(scan.rows(picture), page.page_number, size, names, out)
                     out.problems += [coarse] if coarse else []
                 page.close()  # a page's letters take megabytes
         return out
@@ -152,17 +155,19 @@ class DrawingReader:
         out = Read([])
         for n, im in enumerate(scan.pictures(content), 1):
             out.pages = n
-            self._scanned(im, n, (im.width * 72 / scan.DPI, im.height * 72 / scan.DPI), names, out)
+            self._scanned(scan.rows(im), n, (im.width * 72 / scan.DPI, im.height * 72 / scan.DPI), names, out)
         return out
 
-    def _scanned(self, im: Any, number: int, size: tuple[float, float], names: Names, out: Read) -> None:
-        """What was recognized on a picture of a sheet: its tags, tables and notes."""
+    def _scanned(
+        self, rows: list[list[scan.Piece]], number: int, size: tuple[float, float], names: Names, out: Read, how: str = scan.READ
+    ) -> None:
+        """What was recognized on a picture of a sheet: its tags, tables and notes. ``how`` says who recognized it."""
 
         def known(text: str) -> bool:
             return names.whole(text) or any(p and p.fullmatch(text) for p in (self.through, self.instruments))
 
-        lines = scan.parts(scan.rows(im), known)
-        out.problems += [*scan.told(lines, number), *([UNJOINED.format(number)] if lines else [])]
+        lines = scan.parts(rows, known)
+        out.problems += [*scan.told(lines, number, how), *([UNJOINED.format(number)] if lines else [])]
         rest = [p for x in lines if isinstance(x, list) for p in x]
         tags = [([p], p.text) for p in rest if known(p.text)]
         for a in rest:  # a bubble with its tag on two lines

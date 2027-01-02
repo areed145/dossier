@@ -34,7 +34,19 @@ A name was missed rather than taken for another. This was print, and no real doc
 worse. The recognition's own `confidence` is kept with each fact, and says little: it was as high for a misread tag as for the
 others. A page scanned at fewer than 140 dots per inch is told as such.
 
-A page that some scanner already put text behind is read from that text, and marked the same way.
+A page that some scanner already put text behind is read from that text, and marked the same way. That needs no extra.
+
+## Recognized once, read anywhere
+
+A scan that never changes can be recognized on a computer that has the memory, and read by a Dossier that doesn't:
+
+```bash
+dossier recognize sheet.png sheet.pdf   # needs the extra scan
+```
+
+`sheet.pdf` has the same picture with the text behind it, as many scanners make it, so a person can search it too. Put it in the
+folder in place of the picture. On fourteen made-up drawings the same things were found on both. What is lost is the recognition's
+`confidence`, and a letter outside Western European ones becomes the same letter without its accent, or `?`.
 
 ## What it takes
 

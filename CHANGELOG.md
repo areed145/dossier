@@ -27,6 +27,8 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - `deploy/` runs Dossier beside the other pieces, as a Compose project of its own with a limit on memory. The image's extras are a build argument,
   `EXTRAS`: without `scan` it is 400 MB smaller.
 - The HTTP API, a read-only MCP server, events on Relay as `records.<site>.*`, a command line and a demo.
+- `dossier recognize` puts the text on a scan behind its picture, once, for a Dossier without the extra `scan` to read. A scanned drawing with text behind it
+  is now read as the scan it is, with its tables, and says that it has no connections (areed145/dossier#25).
 - Files are read, and pages drawn, in a process of their own with a limit on memory and time (`memory_mb`, `seconds`). A file that takes too much is one that
   can't be read, and no longer ends Dossier.
 - When more than half of a source's documents are missing at once, they count until a person says that they are gone (`GET /api/missing`). A document that

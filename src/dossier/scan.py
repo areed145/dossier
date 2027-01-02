@@ -33,6 +33,7 @@ COARSE = 140  # dots per inch below which names are often missed
 MISSING = "page {} is a picture: reading it needs the extra ops-dossier[scan]"
 READ = "page {} is a picture, and its text was recognized: look at the page before you rely on a name or a number"
 EMPTY = "page {}: rows of tables with a cell in which nothing was recognized: {}. A digit that stands alone can be missed"
+BESIDE = "page {} is a picture with text behind it, which another program recognized: look at the page before you rely on it"
 NOTHING = "page {} is a picture with no text that could be recognized"
 
 Box = tuple[float, float, float, float]
@@ -129,19 +130,49 @@ def rows(page: Image.Image) -> list[list[Piece]]:
                     best, turned = other, turn
     wide, high = page.size if turned in (0, 180) else page.size[::-1]
     lean = median([math.atan2(q[1][1] - q[0][1], q[1][0] - q[0][0]) for q, _, _ in best if _long(q)] or [0.0])
-    lines: list[list[tuple[float, float, Piece]]] = []  # each piece with where it begins, and how far down it is
-    for q, text, sure in sorted(best, key=lambda x: _level(x[0], lean)[0]):
+    found = []
+    for q, text, sure in best:
         middle, tall = _level(q, lean)
         text = " ".join(unicodedata.normalize("NFKC", text).split())
+        if text:
+            xs, ys = [p[0] / wide for p in q], [p[1] / high for p in q]
+            box = _back((min(xs), min(ys), max(xs), max(ys)), turned)
+            found.append((min(xs), Piece(text, box, sure, tall / high, middle / high)))
+    return _in_lines(found)
+
+
+def behind(page: Any) -> list[list[Piece]]:
+    """The text that another program recognized on a PDF's page and put behind its picture, as ``rows`` gives it."""
+    wide, high = float(page.width), float(page.height)
+    # with spaces in it, the text says by itself which words stand together
+    spaced = any(c["text"] == " " for c in page.chars)
+    found: list[tuple[float, Piece]] = []
+    last: dict[str, Any] | None = None
+    for w in page.extract_words(x_tolerance=1.5, use_text_flow=True, keep_blank_chars=spaced):
+        text, box = w["text"].strip(), (w["x0"] / wide, w["top"] / high, w["x1"] / wide, w["bottom"] / high)
         if not text:
             continue
-        xs, ys = [p[0] / wide for p in q], [p[1] / high for p in q]
-        piece = Piece(text, _back((min(xs), min(ys), max(xs), max(ys)), turned), sure, tall / high, middle / high)
-        if lines and middle - mean(m for _, m, _ in lines[-1]) < 0.5 * min(tall, lines[-1][-1][2].tall * high):
-            lines[-1].append((min(xs), middle, piece))
+        tall = w["bottom"] - w["top"] if w["upright"] else w["x1"] - w["x0"]
+        piece = Piece(text, box, 1.0, tall / high, (box[1] + box[3]) / 2)
+        beside = last and last["upright"] and w["upright"] and abs(last["bottom"] - w["bottom"]) < 0.3 * tall
+        if last and beside and not spaced and 0 <= w["x0"] - last["x1"] < 0.6 * tall:
+            left, before = found[-1]
+            found[-1] = (left, Piece(f"{before.text} {text}", around([before, piece]), 1.0, before.tall, before.down))
         else:
-            lines.append([(min(xs), middle, piece)])
-    return [[p for _, _, p in sorted(line, key=lambda x: x[0])] for line in lines]
+            found.append((box[0], piece))
+        last = w
+    return _in_lines(found)
+
+
+def _in_lines(found: list[tuple[float, Piece]]) -> list[list[Piece]]:
+    """Pieces, each with where it begins on the upright page, put into lines from the top."""
+    lines: list[list[tuple[float, Piece]]] = []
+    for left, piece in sorted(found, key=lambda x: x[1].down):
+        if lines and piece.down - mean(p.down for _, p in lines[-1]) < 0.5 * min(piece.tall, lines[-1][-1][1].tall):
+            lines[-1].append((left, piece))
+        else:
+            lines.append([(left, piece)])
+    return [[p for _, p in sorted(line, key=lambda x: x[0])] for line in lines]
 
 
 def parts(lines: list[list[Piece]], tag: Callable[[str], bool]) -> list[list[Piece] | Table]:
@@ -179,12 +210,12 @@ def parts(lines: list[list[Piece]], tag: Callable[[str], bool]) -> list[list[Pie
     return [x for n, line in enumerate(left) for x in ([line] if line else []) + found.get(n, [])]
 
 
-def told(lines: list[list[Piece] | Table], page: int) -> list[str]:
+def told(lines: list[list[Piece] | Table], page: int, read: str = READ) -> list[str]:
     """What a person has to know about a page that was recognized."""
     if not lines:
         return [NOTHING.format(page)]
     empty = sum(not all(row) for t in lines if isinstance(t, Table) for row in t.rows)
-    return [READ.format(page), *([EMPTY.format(page, empty)] if empty else [])]
+    return [read.format(page), *([EMPTY.format(page, empty)] if empty else [])]
 
 
 def around(pieces: Iterable[Piece]) -> Box:

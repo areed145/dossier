@@ -79,6 +79,13 @@ def _check(cfg: Config, a: argparse.Namespace) -> None:
     print("ok")
 
 
+def _recognize(cfg: Config, a: argparse.Namespace) -> None:
+    from .behind import searchable
+
+    a.to.write_bytes(searchable(a.file.read_bytes()))
+    print(f"{a.to}: look at what was recognized before you rely on it")
+
+
 def _demo(cfg: Config, a: argparse.Namespace) -> None:
     from .demo import run
 
@@ -106,12 +113,18 @@ def main(argv: list[str] | None = None) -> None:
         x.add_argument("--json", action="store_true")
     c = sub.add_parser("check", help="check a config file, and a site's setup, without starting anything")
     c.add_argument("--setup", type=Path)
+    r = sub.add_parser(
+        "recognize", help="put the text on a scan behind its picture, for a Dossier without the extra scan to read"
+    )
+    r.add_argument("file", type=Path, help="a picture, or a PDF whose pages are pictures")
+    r.add_argument("to", type=Path, help="the PDF to write")
     a = p.parse_args(argv)
     if not a.command:
         p.print_help()
         return
     try:
-        run = {"serve": _serve, "mcp": _mcp, "look": _look, "search": _search, "check": _check, "demo": _demo}[a.command]
-        run(load_config(a.config), a)
+        run = {"serve": _serve, "mcp": _mcp, "look": _look, "search": _search, "check": _check, "demo": _demo}
+        run["recognize"] = _recognize
+        run[a.command](load_config(a.config), a)
     except ValueError as e:
         sys.exit(f"dossier: {e}")
