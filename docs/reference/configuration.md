@@ -43,10 +43,11 @@ Sent whole to `PUT /api/setups/<site>`.
 | `names.classes` | Suggest only things of these entity classes |
 | `names.ask_from` | How close a thing must be before a person is asked (0.75) |
 | `sources` | `{name, type, at, documents or tables, every}`. `type` is `folder` or `database`; `at` is its name in the node's file; `every`, such as `1d`, looks at it less often than the node looks |
-| `documents` | For a folder: `{match, type, reader, copies, limits}`. `match` is `*` within one name, and `**/` for any folders. The first rule that fits a file has it |
-| `tables` | For a database: `{table, type, title, key, columns, names, most, copies, limits}` |
+| `documents` | For a folder: `{match, type, reader, copies, limits, cards}`. `match` is `*` within one name, and `**/` for any folders. The first rule that fits a file has it |
+| `tables` | For a database: `{table, type, title, key, columns, names, most, copies, limits, cards}` |
 | `copies` | [What Lattice gets a copy of](../explanation/copies.md), as a list of `{thing or title, where, take, pictures}` |
 | `limits` | [Which values are limits](../explanation/limits.md), as a list of `{thing or title, where, reading or reading_in, low, high, unit}` |
+| `cards` | [The cards of a thing](#the-cards-of-a-thing) that the rows make, as a list. `[]` for none |
 | `connections` | `{start, end, relation, backward}`: which relation a line is, from the kinds it joins |
 
 ### What is copied to Lattice
@@ -70,6 +71,33 @@ It works on the rows of tables, and on the features of a map by their properties
 | `reading_in` | Instead of `reading`, the column that says it |
 | `low`, `high` | Columns with a value that the reading shouldn't be below, or above |
 | `unit` | The column with the unit |
+
+### The cards of a thing
+
+A thing's page in Conn has the rows about it, as [cards](https://areed145.github.io/relay/reference/cards/). What a table's rows mean is the site's to say:
+
+```yaml
+- table: work_orders
+  type: work order
+  key: [number]
+  names: [equipment]
+  cards:
+    - {title: Open work orders, rank: act, where: {status: open}, text: title, note: [priority, found], at: raised}
+    - {title: Past work orders, text: title, note: [found], at: raised}
+```
+
+| Key of a card | Means |
+|---|---|
+| `title` | Its heading. Tables that give a card of the same title and rank share it |
+| `rank` | `act` when somebody has to do something, `know` for what helps to decide, `reference` (the default) for what is looked up. A card of `act` also has the rows about what is in the thing |
+| `where` | Only rows whose whole values fit these regular expressions. An empty one fits no value: `{ended: ""}` is a downtime that goes on |
+| `text` | The column with what the row says. The whole row when left out |
+| `label` | The column that says what that is, over it |
+| `note` | The columns under it. A number is shown with its column's name |
+| `at` | The column with when it was, such as `2026-12-03`. The newest is first |
+
+A row is on the first card that it fits, and on none when it fits none. A table without `cards` has one with all of its rows, unless Lattice gets a copy of
+them. An Excel or CSV file without `cards` is among the documents. Changing `cards` reads nothing again.
 
 ## Readers
 
