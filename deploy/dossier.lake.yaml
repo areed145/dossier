@@ -5,10 +5,12 @@ folders:                                     # below DOCUMENTS, which Dossier ca
   northfield-maps: /documents/northfield/gis
   harbor: /documents/harbor/documents
   harbor-maps: /documents/harbor/gis
+  ocant: /documents/ocant/documents          # it has no map files
   home: /documents/home
 databases:
   northfield-cmms: sqlite:////documents/northfield/cmms.db
   harbor-facilities: sqlite:////documents/harbor/facilities.db
+  ocant-records: sqlite:////documents/ocant/records.db   # relay/sim/kit/records.py makes it, with its dates moved to the day it begins
 lattice: {url: "http://host.docker.internal:8095", token: "${LATTICE_TOKEN}"}
 http: {token: "${DOSSIER_TOKEN}"}
 every: 1h                                    # papers change seldom. POST /api/look looks at once

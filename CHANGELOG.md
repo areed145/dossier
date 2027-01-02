@@ -34,6 +34,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
 - A source can be looked at less often than the others (`every`).
 - A logo in the family of the other pieces, drawn by `branding/make_logo.py`.
 - Pictures of the web page in its reference page and in Getting started.
+- Dossier's file for the lake names the made-up offshore field's documents and records (#22).
 
 ### Fixed
 
