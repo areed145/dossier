@@ -7,6 +7,7 @@ site's to say, and nothing here knows. Everything else that names the thing is o
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Any
@@ -19,6 +20,7 @@ if TYPE_CHECKING:
 MOST = 50  # rows in one card
 FACTS = 2000  # looked at for one thing
 LONG = 240  # letters of a passage
+TIME = re.compile(r"^(\d{4}-\d\d-\d\d)T(?=\d\d:)")  # a person reads 2026-12-03 08:00
 ROWS = ("row", "table_row")
 Row = dict[str, Any]
 Cards = dict[tuple[str, str], list[tuple[str, Row]]]  # by rank and title, each row with what it is sorted by
@@ -47,7 +49,7 @@ def _in_words(row: dict[str, Any], column: str) -> str:
     """A number says little without its column: ``priority 2``, and not ``2``. The setup can give the words, as
     ``every {days} days``, which say nothing when a column in them is empty."""
     if within := IN_WORDS.findall(column):
-        return IN_WORDS.sub(lambda m: _said(row, m[1]), column) if all(_said(row, c) for c in within) else ""
+        return IN_WORDS.sub(lambda m: TIME.sub(r"\1 ", _said(row, m[1])), column) if all(_said(row, c) for c in within) else ""
     value = _said(row, column)
     try:
         float(value)
@@ -80,7 +82,7 @@ def _in_order(rows: list[tuple[str, Row]]) -> list[Row]:
 
 def _row(card: CardRule, f: Fact, whose: str | None) -> tuple[str, Row]:
     at = _said(f.data, card.at)
-    worded = any(card.at in IN_WORDS.findall(c) for c in card.note)  # such as "due {next_due}"
+    worded = any(card.at in IN_WORDS.findall(c) and _in_words(f.data, c) for c in card.note)  # such as "due {next_due}"
     notes = ["" if worded else at.replace("T", " "), *(_in_words(f.data, c) for c in card.note)]
     label = ": ".join(x for x in (whose, _said(f.data, card.label)) if x)
     text = _short(_said(f.data, card.text) or f.text)

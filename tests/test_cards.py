@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from dossier.cards import _in_order
+from dossier.cards import _in_order, _in_words
 from dossier.demo import sample_setup
 from dossier.models import CardRule, Setup
 
@@ -86,4 +86,7 @@ def test_the_setup_gives_the_words_around_a_number(api, svc):
     assert "of priority 2, priority 2, for New batteries ordered, due in January" in notes
     with_cards(svc, [{"title": "Work", "text": "title", "note": ["raised {raised}"], "at": "raised"}])
     assert cards(api, "lt-NCS-B")["work"]["rows"][0]["note"] == "raised 2026-10-08", "the date is there once"
+    with_cards(svc, [{"title": "Work", "text": "title", "note": ["raised {raised} for {nobody}"], "at": "raised"}])
+    assert cards(api, "lt-NCS-B")["work"]["rows"][0]["note"] == "2026-10-08", "words that are left out take no date along"
+    assert _in_words({"due": "2026-12-03T08:00:00"}, "due {due}") == "due 2026-12-03 08:00:00"
     assert CardRule(title="Work", note=["of {priority}", "found"]).columns() == {"priority", "found"}
