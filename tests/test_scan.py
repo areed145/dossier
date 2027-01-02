@@ -9,8 +9,12 @@ import numpy as np
 import pdfplumber
 import pytest
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from reportlab.lib.utils import ImageReader
+from reportlab.pdfgen.canvas import Canvas
 
 from dossier import scan
+from dossier.behind import _plain, searchable
+from dossier.cli import main
 from dossier.demo import sample_setup
 from dossier.models import Setup
 from dossier.readers import CannotRead, Names, build_reader
@@ -66,6 +70,54 @@ def test_a_scanned_drawing_has_its_tags_and_tables_and_says_that_it_has_no_conne
     assert tags["LT-301"].data == {"part": "instrument"} and tags["LT-301"].spot.picture
     assert [f.data for f in got.facts if f.kind == "table_row"] == [f.data for f in want.facts if f.kind == "table_row"]
     assert not any(f.kind == "connection" for f in got.facts) and any("no connections" in p for p in got.problems)
+
+
+def test_a_scan_recognized_once_says_the_same_where_nothing_can_be_recognized(monkeypatch, tmp_path):
+    picture, to = tmp_path / "sheet.png", tmp_path / "sheet.pdf"
+    picture.write_bytes(as_file(scanned(SHEET), kind="PNG"))
+    want = read(DRAWING, picture.read_bytes(), "image/png")
+    main(["recognize", str(picture), str(to)])
+    monkeypatch.setattr(scan, "can_read", lambda: False)
+    got = read(DRAWING, to.read_bytes())
+
+    def said(r):
+        return sorted((f.kind, f.text, sorted(n.text for n in f.names)) for f in r.facts)
+
+    assert said(got) == said(want) and all(f.spot.picture for f in got.facts)
+    assert "text behind it" in got.problems[0] and any("no connections" in p for p in got.problems)
+    for f in want.facts:
+        assert any(g.text == f.text and g.spot.box == pytest.approx(f.spot.box, abs=0.005) for g in got.facts), f.text
+    with pytest.raises(CannotRead, match="needs the extra"):
+        searchable(picture.read_bytes())
+
+
+def test_what_has_text_already_is_not_recognized_and_a_letter_the_font_lacks_is_no_other_letter():
+    with pytest.raises(CannotRead, match="has text already"):
+        searchable(SHEET)
+    assert _plain("LIFT \u0120AS 4\u00b0 \u4ed3") == "LIFT GAS 4\u00b0 ?"
+
+
+def test_words_behind_a_scan_without_spaces_between_them_are_put_together():
+    """Some programs place each word by itself."""
+    paper, out = Canvas(to := io.BytesIO(), pagesize=(600, 300)), ImageReader(Image.new("L", (600, 300), 255))
+    paper.drawImage(out, 0, 0, 600, 300)
+    for x, word in ((50, "SHUT"), (86, "IT"), (102, "FIRST"), (200, "W-101")):
+        paper.drawString(x, 200, word)
+    paper.save()
+    got = read(DRAWING, to.getvalue())
+    assert [(f.kind, f.text) for f in got.facts] == [("tag", "W-101"), ("note", "SHUT IT FIRST")]
+
+
+def test_a_drawing_made_over_a_picture_is_still_a_drawing():
+    paper = Canvas(to := io.BytesIO(), pagesize=(600, 300))
+    paper.drawImage(ImageReader(Image.new("L", (600, 300), 255)), 0, 0, 600, 300)
+    for x, tag in ((50, "W-101"), (400, "W-102")):
+        paper.rect(x, 180, 80, 40)
+        paper.drawString(x + 10, 195, tag)
+    paper.line(130, 200, 400, 200)
+    paper.save()
+    got = read(DRAWING, to.getvalue())
+    assert [f.text for f in got.facts if f.kind == "connection"] == ["W-101 and W-102"] and not got.problems
 
 
 def test_a_large_sheet_is_read_in_tiles_and_a_text_across_two_of_them_once():

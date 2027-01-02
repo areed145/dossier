@@ -24,7 +24,6 @@ from .word import read_word
 
 MARKDOWN = re.compile(r"^#{1,6}\s+(.*?)\s*#*$")
 NUMBERED = re.compile(r"^\d+(?:\.\d+)*\.?\s+[A-Z][^\n]{0,80}$")
-BESIDE = "page {} is a picture with text behind it, which another program recognized: look at the page before you rely on it"
 UNDOTTED = re.compile(r"\d+(?:\.\d+)*\s*[A-Z][^\n]{0,80}")
 
 
@@ -208,7 +207,7 @@ def _pdf(content: bytes, names: Names) -> tuple[list[_Section], int, list[str]]:
         for p in pdf.pages:  # one at a time, and only what is needed of it is kept: a page has thousands of letters
             pages.append(page := _Page(p.page_number, scan.is_picture(p), _lines(p)))
             if page.lines or not p.images:
-                problems += [BESIDE.format(p.page_number)] if page.lines and page.picture else []
+                problems += [scan.BESIDE.format(p.page_number)] if page.lines and page.picture else []
             elif not scan.can_read():
                 problems.append(scan.MISSING.format(p.page_number))
             else:
