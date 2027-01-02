@@ -13,7 +13,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
-from . import __version__
+from . import __version__, cards
 from .config import Config
 from .db import Database
 from .lattice import LatticeAway, LatticeRefused
@@ -231,6 +231,15 @@ def create_app(cfg: Config, service: DossierService | None = None, *, start: boo
         beside its own, and a person decides."""
         rows = svc.limits(project, entity)
         return {"items": [x.model_dump(mode="json") for x in rows[offset : offset + limit]], "total": len(rows)}
+
+    @app.get("/api/cards", dependencies=g, summary="What to show about one thing")
+    def things_cards(
+        entity: Annotated[str, Query(min_length=1, description="The thing, by its Lattice id")],
+        inside: Annotated[list[str], Query(max_length=1000, description="The ids of the things in it")] = [],  # noqa: B006
+    ) -> dict[str, Any]:
+        """What records and documents say about it, as the cards that every piece offers in one shape. ``inside`` is for the
+        rows about what is in it that somebody has to do something about."""
+        return {"cards": cards.about(svc, entity, inside)}
 
     # -- maps --------------------------------------------------------------------------------------------------------
     @app.get("/api/layers", dependencies=g, summary="The map files, each as a layer to draw")

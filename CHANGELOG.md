@@ -21,6 +21,8 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and vers
   goes first (areed145/relay#596).
 - The limits that a document gives for a reading, such as a trip setting on a drawing, at `GET /api/limits` and in the MCP tool `list_limits`, for Sigint to
   show beside its own (areed145/relay#591).
+- `GET /api/cards?entity=` says what records and documents say about one thing (areed145/relay#841), as the cards that every piece offers in one shape. A
+  table's `cards` in a site's setup say which there are, such as open work orders, spare parts and downtime, and which of its columns a person sees.
 - Connections on drawings, compared with Lattice's relations and added there when a person accepts them.
 - `deploy/` runs Dossier beside the other pieces, as a Compose project of its own with a limit on memory. The image's extras are a build argument,
   `EXTRAS`: without `scan` it is 400 MB smaller.

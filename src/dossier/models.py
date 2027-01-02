@@ -129,6 +129,33 @@ class LimitRule(AboutRule):
         return self
 
 
+class CardRule(Model):
+    """One card on a thing's page, made of the rows about it: which rows, and what a person sees of each."""
+
+    title: str = Field(min_length=1, description="The card's heading, in words for a person, such as Open work orders")
+    rank: Literal["act", "know", "reference"] = Field(
+        "reference",
+        description="How soon a person needs it: act when somebody has to do something, know, or reference",
+    )
+    where: dict[str, re.Pattern[str]] = Field(
+        default_factory=dict,
+        description="Only rows whose whole values fit these regular expressions, such as {status: open}. Empty for no value",
+    )
+    text: str | None = Field(None, description="The column with what the row says; the whole row when left out")
+    label: str | None = Field(None, description="The column that says what that is, shown over it")
+    note: list[str] = Field(default_factory=list, description="The columns to show under it")
+    at: str | None = Field(None, description="The column with when it was, for the newest first")
+
+    def columns(self) -> set[str]:
+        return {c for c in (*self.where, self.text, self.label, self.at, *self.note) if c}
+
+
+CARDS = (
+    "The cards that a thing's page has of the rows about it. A row is on the first one that it fits. "
+    "One card with all of them when left out, and `[]` for none"
+)
+
+
 class DocumentRule(Model):
     """What to do with some files of a folder."""
 
@@ -139,6 +166,7 @@ class DocumentRule(Model):
     limits: list[LimitRule] = Field(
         default_factory=list, description="Which values are limits, for Sigint to compare with its own"
     )
+    cards: list[CardRule] | None = Field(None, description=CARDS)
 
     @field_validator("match")
     @classmethod
@@ -165,6 +193,14 @@ class TableRule(Model):
     limits: list[LimitRule] = Field(
         default_factory=list, description="Which values are limits, for Sigint to compare with its own"
     )
+    cards: list[CardRule] | None = Field(None, description=CARDS)
+
+    @model_validator(mode="after")
+    def _shown(self) -> Self:
+        for card in self.cards or []:
+            if self.columns and (lost := card.columns() - set(self.columns)):
+                raise ValueError(f"the card {card.title!r} needs {', '.join(sorted(lost))}, which isn't in `columns`")
+        return self
 
 
 class SourceRule(Model):

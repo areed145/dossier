@@ -16,7 +16,14 @@ sources:
     type: database
     at: northfield-cmms
     tables:
-      - {table: work_orders, type: work order, title: Work orders, key: [number], names: [equipment]}
+      - table: work_orders
+        type: work order
+        title: Work orders
+        key: [number]
+        names: [equipment]
+        cards:       # on a thing's page: what is still to be done first
+          - {title: Open work orders, rank: act, where: {status: open}, text: title, note: [priority, found], at: raised}
+          - {title: Past work orders, text: title, note: [found], at: raised}
 connections:          # which relation a line on the drawing is, from what it joins
   - {start: station, end: well, relation: lift_gas_from, backward: true}
   - {start: well, end: tank, relation: water_to}
