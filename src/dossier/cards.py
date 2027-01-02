@@ -7,10 +7,12 @@ site's to say, and nothing here knows. Everything else that names the thing is o
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
+from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Any
 
-from .models import CardRule, Document, DocumentRule, Fact, Setup, TableRule, glob
+from .models import IN_WORDS, CardRule, Document, DocumentRule, Fact, Setup, TableRule, glob
 
 if TYPE_CHECKING:
     from .service import DossierService
@@ -18,6 +20,7 @@ if TYPE_CHECKING:
 MOST = 50  # rows in one card
 FACTS = 2000  # looked at for one thing
 LONG = 240  # letters of a passage
+TIME = re.compile(r"^(\d{4}-\d\d-\d\d)T(?=\d\d:)")  # a person reads 2026-12-03 08:00
 ROWS = ("row", "table_row")
 Row = dict[str, Any]
 Cards = dict[tuple[str, str], list[tuple[str, Row]]]  # by rank and title, each row with what it is sorted by
@@ -43,7 +46,10 @@ def _short(text: str) -> str:
 
 
 def _in_words(row: dict[str, Any], column: str) -> str:
-    """A number says little without its column: ``priority 2``, and not ``2``."""
+    """A number says little without its column: ``priority 2``, and not ``2``. The setup can give the words, as
+    ``every {days} days``, which say nothing when a column in them is empty."""
+    if within := IN_WORDS.findall(column):
+        return IN_WORDS.sub(lambda m: TIME.sub(r"\1 ", _said(row, m[1])), column) if all(_said(row, c) for c in within) else ""
     value = _said(row, column)
     try:
         float(value)
@@ -56,9 +62,28 @@ def _fits(card: CardRule, row: dict[str, Any]) -> bool:
     return all(fit.fullmatch(_said(row, column)) for column, fit in card.where.items())
 
 
+def _in_order(rows: list[tuple[str, Row]]) -> list[Row]:
+    """What was or is due by today first, the newest of it first. Then what is planned, the soonest first, and last what has
+    no date."""
+    today = datetime.now(UTC).date()
+    past: list[tuple[str, Row]] = []
+    later: list[tuple[str, Row]] = []
+    for at, row in rows:
+        try:
+            planned = date.fromisoformat(at[:10]) > today
+        except ValueError:
+            planned = False
+        (later if planned else past).append((at, row))
+    past.sort(key=lambda r: r[0], reverse=True)
+    later.sort(key=lambda r: r[0])
+    dated = [r for at, r in past if at]
+    return [*dated, *(r for _, r in later), *(r for at, r in past if not at)]
+
+
 def _row(card: CardRule, f: Fact, whose: str | None) -> tuple[str, Row]:
     at = _said(f.data, card.at)
-    notes = [at.replace("T", " "), *(_in_words(f.data, c) for c in card.note)]
+    worded = any(card.at in IN_WORDS.findall(c) and _in_words(f.data, c) for c in card.note)  # such as "due {next_due}"
+    notes = ["" if worded else at.replace("T", " "), *(_in_words(f.data, c) for c in card.note)]
     label = ": ".join(x for x in (whose, _said(f.data, card.label)) if x)
     text = _short(_said(f.data, card.text) or f.text)
     return at, {"label": label, "text": text, "note": ", ".join(n for n in notes if n)}
@@ -120,8 +145,7 @@ def about(svc: DossierService, entity: str, inside: Iterable[str] = ()) -> list[
                 _put(found, rules[f.document_id], docs[f.document_id], f, whose)
     out = []
     for (rank, title), rows in found.items():
-        rows.sort(key=lambda r: r[0], reverse=True)
-        out.append(_card(title.lower().replace(" ", "-"), title, rank, [r for _, r in rows]))
+        out.append(_card(title.lower().replace(" ", "-"), title, rank, _in_order(rows)))
     if papers:
         said = [_document(facts[0], docs[i], len(facts) - 1) for (i, _), facts in papers.items()]
         out.append(_card("documents", "In documents", "reference", said))

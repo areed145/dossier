@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
 import pytest
 from fastapi.testclient import TestClient
 
+from dossier.cards import _in_order, _in_words
 from dossier.demo import sample_setup
-from dossier.models import Setup
+from dossier.models import CardRule, Setup
 
 
 def cards(api: TestClient, entity: str, *inside: str) -> dict:
@@ -69,3 +72,21 @@ def test_a_card_of_a_column_that_is_not_read_is_refused():
 
 def test_a_thing_that_nothing_names_has_no_cards(api):
     assert cards(api, "lt-nobody") == {}
+
+
+def test_what_is_due_comes_before_what_is_planned():
+    days = {d: (datetime.now(UTC).date() + timedelta(d)).isoformat() for d in (-40, -2, 0, 9, 90)}
+    rows = [(at, {"text": name}) for name, at in {**{str(d): at for d, at in days.items()}, "never": "", "?": "week 3"}.items()]
+    assert [r["text"] for r in _in_order(rows)] == ["?", "0", "-2", "-40", "9", "90", "never"]
+
+
+def test_the_setup_gives_the_words_around_a_number(api, svc):
+    with_cards(svc, [{"title": "Work", "text": "title", "note": ["of priority {priority}", "priority", "for {found}"]}])
+    notes = [r["note"] for c in ("lt-TWR-S", "lt-NCS-B") for r in cards(api, c)["work"]["rows"]]
+    assert "of priority 2, priority 2, for New batteries ordered, due in January" in notes
+    with_cards(svc, [{"title": "Work", "text": "title", "note": ["raised {raised}"], "at": "raised"}])
+    assert cards(api, "lt-NCS-B")["work"]["rows"][0]["note"] == "raised 2026-10-08", "the date is there once"
+    with_cards(svc, [{"title": "Work", "text": "title", "note": ["raised {raised} for {nobody}"], "at": "raised"}])
+    assert cards(api, "lt-NCS-B")["work"]["rows"][0]["note"] == "2026-10-08", "words that are left out take no date along"
+    assert _in_words({"due": "2026-12-03T08:00:00"}, "due {due}") == "due 2026-12-03 08:00:00"
+    assert CardRule(title="Work", note=["of {priority}", "found"]).columns() == {"priority", "found"}
