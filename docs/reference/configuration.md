@@ -93,8 +93,8 @@ A thing's page in Conn has the rows about it, as [cards](https://areed145.github
 | `where` | Only rows whose whole values fit these regular expressions. An empty one fits no value: `{ended: ""}` is a downtime that goes on |
 | `text` | The column with what the row says. The whole row when left out |
 | `label` | The column that says what that is, over it |
-| `note` | The columns under it. A number is shown with its column's name |
-| `at` | The column with when it was, such as `2026-12-03`. The newest is first |
+| `note` | The columns under it. A number is shown with its column's name. Words around a column in braces say it better: `"every {every_days} days"`. Without a value in the column they are left out. Words with the column of `at`, such as `"due {next_due}"`, take the place of its bare date |
+| `at` | The column with when it was, or is due, such as `2026-12-03`. What was or is due by today comes first, the newest first. What is planned for later comes after it, the soonest first |
 
 A row is on the first card that it fits, and on none when it fits none. A table without `cards` has one with all of its rows, unless Lattice gets a copy of
 them. An Excel or CSV file without `cards` is among the documents. Changing `cards` reads nothing again.

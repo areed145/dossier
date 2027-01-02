@@ -129,6 +129,9 @@ class LimitRule(AboutRule):
         return self
 
 
+IN_WORDS = re.compile(r"\{([^{}]+)\}")  # a column among words: every {days} days
+
+
 class CardRule(Model):
     """One card on a thing's page, made of the rows about it: which rows, and what a person sees of each."""
 
@@ -143,11 +146,16 @@ class CardRule(Model):
     )
     text: str | None = Field(None, description="The column with what the row says; the whole row when left out")
     label: str | None = Field(None, description="The column that says what that is, shown over it")
-    note: list[str] = Field(default_factory=list, description="The columns to show under it")
-    at: str | None = Field(None, description="The column with when it was, for the newest first")
+    note: list[str] = Field(
+        default_factory=list, description="The columns to show under it, or words with columns in them: every {days} days"
+    )
+    at: str | None = Field(
+        None, description="The column with when it was or is due, for the newest first, and what is planned for later after it"
+    )
 
     def columns(self) -> set[str]:
-        return {c for c in (*self.where, self.text, self.label, self.at, *self.note) if c}
+        columns = [c for n in self.note for c in IN_WORDS.findall(n) or [n]]
+        return {c for c in (*self.where, self.text, self.label, self.at, *columns) if c}
 
 
 CARDS = (
